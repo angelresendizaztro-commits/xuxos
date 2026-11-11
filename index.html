@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>XUXO'S Grill | La Mejor Taquería de Querétaro 2025</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Teko:wght@600;700&family=Poppins:wght@300;400;600;700&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        brandDark: '#121212',
+                        brandRed: '#D32F2F',
+                        brandOrange: '#FF6F00',
+                        brandGold: '#FFD700',
+                        brandWood: '#2A1B16'
+                    },
+                    fontFamily: {
+                        heading: ['Teko', 'sans-serif'],
+                        body: ['Poppins', 'sans-serif']
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        .hero-bg {
+            background: linear-gradient(rgba(0, 0, 0, 0.75), rgba(18, 18, 18, 1)), 
+                        url('https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=1200&q=80') center/cover no-repeat;
+        }
+    </style>
+</head>
+<body class="bg-brandDark text-gray-100 font-body">
+
+    <!-- Header / Navbar -->
+    <nav class="fixed w-full z-50 bg-brandDark/90 backdrop-blur-md border-b border-zinc-800">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
+            <a href="#" class="flex items-center gap-2">
+                <!-- Flame & Text Logo Placeholder -->
+                <div class="text-3xl font-heading tracking-widest text-white flex items-center gap-1">
+                    <i class="fa-solid font-bold fa-fire text-brandOrange text-2xl"></i>
+                    <span class="font-black text-3xl tracking-wider">XUXO'S</span>
+                    <span class="text-xs text-brandRed font-sans font-bold uppercase tracking-widest ml-1 bg-zinc-800 px-2 py-0.5 rounded">Grill</span>
+                </div>
+            </a>
+            
+            <div class="hidden md:flex space-x-8 text-sm font-semibold uppercase tracking-wider">
+                <a href="#premio" class="hover:text-brandOrange transition">Premio 2025</a>
+                <a href="#menu" class="hover:text-brandOrange transition">Menú</a>
+                <a href="#buffet" class="hover:text-brandOrange transition">Buffet</a>
+                <a href="#ubicacion" class="hover:text-brandOrange transition">Ubicación</a>
+            </div>
+
+            <a href="https://wa.me/524423218464?text=Hola!%20Quiero%20hacer%20un%20pedido%20para%20llevar" target="_blank" 
+               class="bg-brandRed hover:bg-red-700 text-white font-bold px-5 py-2.5 rounded-full flex items-center gap-2 transition shadow-lg shadow-red-900/40">
+                <i class="fa-brands fa-whatsapp text-lg"></i>
+                <span>Ordenar</span>
+            </a>
+        </div>
+    </nav>
+
+    <!-- Hero Section -->
+    <section class="hero-bg min-h-screen flex items-center pt-24 pb-12 px-4">
+        <div class="max-w-5xl mx-auto text-center">
+            <!-- Badge Premio -->
+            <div class="inline-flex items-center gap-2 bg-gradient-to-r from-amber-500 to-red-600 text-black font-extrabold px-4 py-1.5 rounded-full text-xs sm:text-sm uppercase tracking-widest mb-6 shadow-lg">
+                <i class="fa-solid fa-trophy"></i> Premio QuerétaLOVE 2025 - Mejor Taquería
+            </div>
+
+            <h1 class="text-6xl sm:text-8xl font-heading uppercase font-bold tracking-wide text-white leading-none mb-4">
+                ¡Ya se prendió el <span class="text-brandOrange">carbón!</span>
+            </h1>
+            
+            <p class="text-gray-300 text-lg sm:text-xl max-w-2xl mx-auto mb-8 font-light">
+                Los mejores tacos de asada, arrachera, chorreadas y hamburguesas al carbón en Santiago de Querétaro.
+            </p>
+
+            <div class="flex flex-col sm:flex-row gap-4 justify-center">
+                <a href="#menu" class="bg-brandOrange hover:bg-orange-600 text-white font-bold text-lg px-8 py-3.5 rounded-xl transition shadow-lg shadow-orange-900/40">
+                    Ver Menú Completo
+                </a>
+                <a href="#buffet" class="border border-zinc-600 hover:border-brandOrange text-white font-bold text-lg px-8 py-3.5 rounded-xl transition bg-zinc-900/50">
+                    Buffet de Tacos $149
+                </a>
+            </div>
+        </div>
+    </section>
+
+    <!-- Banner Ganadores 2025 -->
+    <section id="premio" class="py-12 bg-gradient-to-r from-red-950 via-zinc-900 to-black border-y border-red-900/30">
+        <div class="max-w-7xl mx-auto px-4 flex flex-col md:flex-row items-center justify-between gap-8">
+            <div class="flex items-center gap-6">
+                <div class="w-20 h-20 bg-brandRed/20 border border-brandRed/50 rounded-2xl flex items-center justify-center text-brandGold text-4xl shrink-0">
+                    <i class="fa-solid fa-award"></i>
+                </div>
+                <div>
+                    <span class="text-brandGold font-bold text-sm tracking-widest uppercase">Reconocimiento Oficial</span>
+                    <h2 class="text-3xl sm:text-4xl font-heading text-white">GANADORES A LA MEJOR TAQUERÍA 2025</h2>
+                    <p class="text-gray-400 text-sm">Votados como la mejor propuesta gastronómica al carbón de Querétaro.</p>
+                </div>
+            </div>
+            <div class="bg-zinc-800/80 p-4 rounded-xl border border-zinc-700 text-center min-w-[240px]">
+                <p class="text-xs text-gray-400 uppercase font-bold">Atención de Martes a Domingo</p>
+                <p class="text-xl font-bold text-brandOrange">3:00 PM – 10:00 PM</p>
+            </div>
+        </div>
+    </section>
+
+    <!-- Promoción Buffet Section -->
+    <section id="buffet" class="py-16 px-4 bg-zinc-950">
+        <div class="max-w-5xl mx-auto bg-gradient-to-br from-zinc-900 to-brandWood border border-amber-900/40 rounded-3xl p-8 sm:p-12 relative overflow-hidden shadow-2xl">
+            <div class="absolute -right-10 -bottom-10 opacity-10 text-brandOrange text-9xl">
+                <i class="fa-solid fa-utensils"></i>
+            </div>
+            <div class="relative z-10 grid md:grid-cols-2 gap-8 items-center">
+                <div>
+                    <span class="bg-brandRed text-white text-xs font-bold px-3 py-1 rounded-full uppercase tracking-wider">Martes a Jueves | 3:00 PM - 8:00 PM</span>
+                    <h3 class="text-5xl font-heading text-white mt-3 mb-2">BUFFET DE TACOS</h3>
+                    <p class="text-gray-300 text-sm mb-6">Come todos los tacos al carbón que quieras en nuestras horas de buffet especial.</p>
+                    <ul class="space-y-3">
+                        <li class="flex items-center gap-3">
+                            <i class="fa-solid fa-circle-check text-brandOrange"></i>
+                            <span class="font-semibold">Solo Tacos: <strong class="text-xl text-white">$149</strong></span>
+                        </li>
+                        <li class="flex items-center gap-3">
+                            <i class="fa-solid fa-circle-check text-brandOrange"></i>
+                            <span class="font-semibold">Tacos + Refill de Agua: <strong class="text-xl text-white">$199</strong></span>
+                        </li>
+                    </ul>
+                </div>
+                <div class="text-center bg-black/40 p-6 rounded-2xl border border-zinc-800">
+                    <i class="fa-solid fa-fire-burner text-4xl text-brandOrange mb-2"></i>
+                    <h4 class="text-2xl font-heading text-white">¡Haz tu reserva o ven directo!</h4>
+                    <p class="text-xs text-gray-400 mb-4">Aplica únicamente consumo individual en sucursal.</p>
+                    <a href="https://wa.me/524423218464" target="_blank" class="inline-block bg-brandOrange hover:bg-orange-600 text-white font-bold px-6 py-2.5 rounded-lg text-sm transition">
+                        Consultar Disponibilidad
+                    </a>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Menú Principal Section -->
+    <section id="menu" class="py-16 px-4 max-w-7xl mx-auto">
+        <div class="text-center mb-12">
+            <h2 class="text-5xl font-heading text-white">NUESTRO MENÚ</h2>
+            <div class="w-16 h-1 bg-brandRed mx-auto mt-1"></div>
+        </div>
+
+        <div class="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
+            
+            <!-- Categoria: Tacos -->
+            <div class="bg-zinc-900/60 p-6 rounded-2xl border border-zinc-800">
+                <div class="flex items-center gap-3 mb-6 border-b border-zinc-800 pb-3">
+                    <i class="fa-solid fa-stroopwafel text-brandOrange text-2xl"></i>
+                    <h3 class="text-3xl font-heading text-white">TACOS AL CARBÓN</h3>
+                </div>
+                <ul class="space-y-3 text-sm">
+                    <li class="flex justify-between items-center"><span class="text-gray-300">Chile Relleno</span> <span class="font-bold text-brandGold">$65</span></li>
+                    <li class="flex justify-between items-center"><span class="text-gray-300">Tocineta</span> <span class="font-bold text-brandGold">$51</span></li>
+                    <li class="flex justify-between items-center"><span class="text-gray-300">Arrachera</span> <span class="font-bold text-brandGold">$49</span></li>
+                    <li class="flex justify-between items-center"><span class="text-gray-300">Asada</span> <span class="font-bold text-brandGold">$41</span></li>
+                    <li class="flex justify-between items-center"><span class="text-gray-300">Bistec</span> <span class="font-bold text-brandGold">$41</span></li>
+                    <li class="flex justify-between items-center"><span class="text-gray-300">Pastor</span> <span class="font-bold text-brandGold">$36</span></li>
+                    <li class="flex justify-between items-center"><span class="text-gray-300">Chorizo</span> <span class="font-bold text-brandGold">$36</span></li>
+                </ul>
+
+                <div class="mt-6 pt-4 border-t border-zinc-800 bg-zinc-950/50 p-3 rounded-lg">
+                    <p class="text-xs font-bold text-brandOrange mb-2 uppercase">¡Mejóralos!</p>
+                    <div class="grid grid-cols-3 gap-2 text-center text-xs">
+                        <div class="bg-zinc-800 p-1.5 rounded"><span class="block text-gray-400">Quesadilla</span> <strong>+$10</strong></div>
+                        <div class="bg-zinc-800 p-1.5 rounded"><span class="block text-gray-400">Volcán</span> <strong>+$15</strong></div>
+                        <div class="bg-zinc-800 p-1.5 rounded"><span class="block text-gray-400">Gringa</span> <strong>+$25</strong></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Categoria: Hamburguesas & Complementos -->
+            <div class="space-y-8">
+                <div class="bg-zinc-900/60 p-6 rounded-2xl border border-zinc-800">
+                    <div class="flex items-center gap-3 mb-6 border-b border-zinc-800 pb-3">
+                        <i class="fa-solid fa-hamburger text-brandOrange text-2xl"></i>
+                        <h3 class="text-3xl font-heading text-white">HAMBURGUESAS</h3>
+                    </div>
+                    <ul class="space-y-3 text-sm">
+                        <li class="flex justify-between items-center"><span class="text-gray-300">Tocineta o Arrachera</span> <span class="font-bold text-brandGold">$146</span></li>
+                        <li class="flex justify-between items-center"><span class="text-gray-300">Sirloin</span> <span class="font-bold text-brandGold">$136</span></li>
+                    </ul>
+                </div>
+
+                <div class="bg-zinc-900/60 p-6 rounded-2xl border border-zinc-800">
+                    <div class="flex items-center gap-3 mb-4 border-b border-zinc-800 pb-3">
+                        <i class="fa-solid fa-pepper-hot text-brandOrange text-2xl"></i>
+                        <h3 class="text-3xl font-heading text-white">COMPLEMENTOS</h3>
+                    </div>
+                    <ul class="space-y-3 text-sm">
+                        <li class="flex justify-between items-center"><span class="text-gray-300">Taco Chile Relleno c/ Queso</span> <span class="font-bold text-brandGold">$45</span></li>
+                        <li class="flex justify-between items-center"><span class="text-gray-300">Cebollitas Cambray / Nopales</span> <span class="font-bold text-brandGold">$30</span></li>
+                    </ul>
+                </div>
+            </div>
+
+            <!-- Categoria: Ordenes por Kilo y Bebidas -->
+            <div class="space-y-8">
+                <div class="bg-zinc-900/60 p-6 rounded-2xl border border-zinc-800">
+                    <div class="flex items-center gap-3 mb-6 border-b border-zinc-800 pb-3">
+                        <i class="fa-solid fa-weight-hanging text-brandOrange text-2xl"></i>
+                        <h3 class="text-3xl font-heading text-white">POR KILO</h3>
+                    </div>
+                    <ul class="space-y-3 text-sm">
+                        <li class="flex justify-between items-center"><span class="text-gray-300">Tocineta</span> <span class="font-bold text-brandGold">$469</span></li>
+                        <li class="flex justify-between items-center"><span class="text-gray-300">Arrachera</span> <span class="font-bold text-brandGold">$459</span></li>
+                        <li class="flex justify-between items-center"><span class="text-gray-300">Bistec o Campechano</span> <span class="font-bold text-brandGold">$409</span></li>
+                        <li class="flex justify-between items-center"><span class="text-gray-300">Asada</span> <span class="font-bold text-brandGold">$399</span></li>
+                        <li class="flex justify-between items-center"><span class="text-gray-300">Pastor</span> <span class="font-bold text-brandGold">$329</span></li>
+                    </ul>
+                </div>
+
+                <div class="bg-zinc-900/60 p-6 rounded-2xl border border-zinc-800">
+                    <div class="flex items-center gap-3 mb-4 border-b border-zinc-800 pb-3">
+                        <i class="fa-solid fa-glass-water text-brandOrange text-2xl"></i>
+                        <h3 class="text-3xl font-heading text-white">BEBIDAS</h3>
+                    </div>
+                    <ul class="space-y-3 text-sm">
+                        <li class="flex justify-between items-center"><span class="text-gray-300">Agua de Sabor 1L</span> <span class="font-bold text-brandGold">$50</span></li>
+                        <li class="flex justify-between items-center"><span class="text-gray-300">Rusa (Mineral, Limón, Sal)</span> <span class="font-bold text-brandGold">$45</span></li>
+                        <li class="flex justify-between items-center"><span class="text-gray-300">Refresco / Agua 1/2L</span> <span class="font-bold text-brandGold">$35</span></li>
+                    </ul>
+                </div>
+            </div>
+
+        </div>
+    </section>
+
+    <!-- Ubicación y Datos de Contacto -->
+    <section id="ubicacion" class="py-16 bg-zinc-950 border-t border-zinc-800">
+        <div class="max-w-7xl mx-auto px-4 grid md:grid-cols-2 gap-12 items-center">
+            <div>
+                <span class="text-brandRed font-bold text-sm tracking-widest uppercase">Visítanos</span>
+                <h2 class="text-5xl font-heading text-white mb-6">¿DÓNDE ESTAMOS?</h2>
+                
+                <div class="space-y-6 text-gray-300">
+                    <div class="flex items-start gap-4">
+                        <i class="fa-solid fa-location-dot text-brandOrange text-2xl mt-1"></i>
+                        <div>
+                            <h4 class="font-bold text-white">Dirección</h4>
+                            <p>Blvrd Jardines de la Hacienda 507, Jardines de la Hacienda, 76180 Santiago de Querétaro, Qro.</p>
+                        </div>
+                    </div>
+
+                    <div class="flex items-start gap-4">
+                        <i class="fa-solid fa-phone text-brandOrange text-xl mt-1"></i>
+                        <div>
+                            <h4 class="font-bold text-white">Ordena y Recoge</h4>
+                            <p class="text-lg font-mono text-brandGold">442 321 8464</p>
+                        </div>
+                    </div>
+
+                    <div class="flex items-start gap-4">
+                        <i class="fa-solid fa-clock text-brandOrange text-xl mt-1"></i>
+                        <div>
+                            <h4 class="font-bold text-white">Horarios</h4>
+                            <p>Martes a Domingo: 3:00 PM – 10:00 PM</p>
+                            <p class="text-xs text-gray-500">Lunes cerrado por descanso.</p>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="mt-8 flex gap-4">
+                    <a href="https://g.co/kgs/vYevUbh" target="_blank" class="bg-zinc-800 hover:bg-zinc-700 text-white font-bold px-6 py-3 rounded-xl border border-zinc-700 transition flex items-center gap-2">
+                        <i class="fa-solid fa-map-location-dot text-brandOrange"></i> Abrir en Google Maps
+                    </a>
+                    <a href="https://instagram.com/xuxos_grill" target="_blank" class="bg-gradient-to-r from-purple-600 to-pink-600 text-white font-bold px-6 py-3 rounded-xl transition flex items-center gap-2">
+                        <i class="fa-brands fa-instagram text-lg"></i> @xuxos_grill
+                    </a>
+                </div>
+            </div>
+
+            <!-- Card Visual / Mapa Placeholder -->
+            <div class="bg-zinc-900 border border-zinc-800 rounded-3xl p-8 text-center relative overflow-hidden">
+                <div class="text-brandOrange mb-4 text-6xl">
+                    <i class="fa-solid fa-fire-flame-curved"></i>
+                </div>
+                <h3 class="text-3xl font-heading text-white mb-2">XUXO'S GRILL</h3>
+                <p class="text-gray-400 text-sm mb-6">Tacos | Burgers | Parrilladas</p>
+                <a href="https://wa.me/524423218464" target="_blank" class="block w-full bg-brandRed hover:bg-red-700 text-white font-bold py-3 rounded-xl transition">
+                    Hacer Pedido por WhatsApp
+                </a>
+            </div>
+        </div>
+    </section>
+
+    <!-- Footer -->
+    <footer class="py-8 bg-black text-center text-gray-600 text-xs border-t border-zinc-900">
+        <p>© 2025 XUXO'S Grill. Todos los derechos reservados. Querétaro, México.</p>
+    </footer>
+
+</body>
+</html>
