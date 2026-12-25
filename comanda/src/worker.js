@@ -1,0 +1,196 @@
+import { PRICE, isDay, addDays, period, previous, priceOn, report, impact } from '../public/core.js';
+
+const HOURS = 12, TRIES = 5, LOCK_MIN = 15, ITER = 100000; // 100,000 es el máximo que permite Cloudflare Workers
+const json = (data, status = 200, extra = {}) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...extra } });
+class Fail extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+const need = (ok, msg, status = 400) => { if (!ok) throw new Fail(status, msg); };
+const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+const rnd = n => hex(crypto.getRandomValues(new Uint8Array(n)));
+const sha = async s => hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)));
+async function hashPass(pass, salt) {
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveBits']);
+  return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode(salt), iterations: ITER }, k, 256));
+}
+const same = (a, b) => { let d = a.length ^ b.length; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i % b.length); return d === 0; };
+export function clock(ms = Date.now()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Mexico_City', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(ms).map(x => [x.type, x.value]));
+  return { day: `${p.year}-${p.month}-${p.day}`, hour: +p.hour + +p.minute / 60, ms };
+}
+const cookie = (v, age) => `__Host-xuxos=${v}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${age}`;
+const text = (v, max, msg) => { need(typeof v === 'string' && v.trim() && v.trim().length <= max, msg); return v.trim(); };
+const goodPass = p => need(typeof p === 'string' && p.length >= 10 && p.length <= 100, 'La contraseña debe tener al menos 10 caracteres.');
+const goodUser = u => { u = text(u, 30, 'Escribe un usuario.').toLowerCase(); need(/^[a-z0-9._-]{3,30}$/.test(u), 'El usuario lleva de 3 a 30 letras sin acento, números, punto o guion.'); return u; };
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(req);
+    try { return await api(req, env.DB, env, url); }
+    catch (e) {
+      if (e instanceof Fail) return json({ error: e.message }, e.status);
+      console.error(e); return json({ error: 'Algo falló. Intenta otra vez.' }, 500);
+    }
+  }
+};
+
+async function api(req, db, env, url) {
+  const path = url.pathname.slice(5), m = req.method, now = clock();
+  let body = {};
+  if (m !== 'GET') {
+    need(req.headers.get('Origin') === url.origin, 'Solicitud no permitida.', 403);
+    need((req.headers.get('Content-Type') || '').startsWith('application/json'), 'Solicitud no válida.', 415);
+    const raw = await req.text(); need(raw.length < 20000, 'Solicitud demasiado grande.', 413);
+    try { body = JSON.parse(raw); } catch { throw new Fail(400, 'Solicitud no válida.'); }
+    need(body && typeof body === 'object' && !Array.isArray(body), 'Solicitud no válida.');
+  }
+  if (m === 'POST' && path === 'login') return login(req, db, body, now);
+  if (m === 'POST' && path === 'setup') return setup(db, env, body, now);
+
+  const token = (req.headers.get('Cookie') || '').match(/(?:^|;\s*)__Host-xuxos=([a-f0-9]{64})/)?.[1];
+  const me = token && await db.prepare('SELECT u.id, u.username, u.name, u.role FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND s.expires > ? AND u.active = 1').bind(await sha(token), now.ms).first();
+  need(me, 'Inicia sesión.', 401);
+  if (m === 'POST' && path === 'logout') { await db.prepare('DELETE FROM sessions WHERE token = ?').bind(await sha(token)).run(); return json({ ok: 1 }, 200, { 'Set-Cookie': cookie('', 0) }); }
+
+  // Equipo y dueño
+  if (m === 'GET' && path === 'state') return json({ me: { name: me.name, role: me.role }, now, promos: await promosOn(db, now.day), tickets: await tickets(db) });
+  if (m === 'POST' && path === 'orders') return newOrder(db, body, me, now);
+  let id = path.match(/^orders\/(\d+)$/)?.[1];
+  if (m === 'PATCH' && id) return changeOrder(db, +id, body, me, now);
+
+  // Solo dueño
+  need(me.role === 'dueno', 'Esta parte es solo para el dueño.', 403);
+  if (m === 'GET' && path === 'report') return getReport(db, url, now);
+  if (m === 'PUT' && path === 'goal') {
+    need(Number.isInteger(body.goal) && body.goal >= 100 && body.goal <= 9999999, 'Escribe una meta válida.');
+    await db.prepare("INSERT INTO settings (key, value) VALUES ('goal', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1").bind(String(body.goal)).run(); return json({ ok: 1 });
+  }
+  if (path === 'promos' && m === 'GET') return listPromos(db, now);
+  if (path === 'promos' && m === 'POST') {
+    const name = text(body.name, 40, 'Ponle nombre a la promoción.');
+    need(Object.hasOwn(PRICE, body.product), 'Elige un producto.');
+    need(Number.isInteger(body.price) && body.price > 0 && body.price < PRICE[body.product], 'El precio de promoción debe ser menor al normal.');
+    need(isDay(body.start) && isDay(body.end) && body.start <= body.end && body.end <= addDays(body.start, 366), 'Revisa las fechas.');
+    need(Array.isArray(body.dows) && body.dows.length && body.dows.length <= 7 && body.dows.every(d => Number.isInteger(d) && d >= 0 && d <= 6), 'Elige al menos un día.');
+    await db.prepare('INSERT INTO promos (name, product, price, start, end, dows) VALUES (?, ?, ?, ?, ?, ?)').bind(name, body.product, body.price, body.start, body.end, [...new Set(body.dows)].join('')).run(); return json({ ok: 1 }, 201);
+  }
+  id = path.match(/^promos\/(\d+)$/)?.[1];
+  if (m === 'PATCH' && id) { await db.prepare('UPDATE promos SET end = MIN(end, ?) WHERE id = ?').bind(addDays(now.day, -1), +id).run(); return json({ ok: 1 }); }
+  if (path === 'users' && m === 'GET') return json({ users: (await db.prepare('SELECT id, username, name, role, active FROM users ORDER BY active DESC, role, name').all()).results.map(u => ({ ...u, me: u.id === me.id })) });
+  if (path === 'users' && m === 'POST') {
+    const username = goodUser(body.username), name = text(body.name, 40, 'Escribe el nombre.'); goodPass(body.pass);
+    need(['equipo', 'dueno'].includes(body.role), 'Elige el tipo de acceso.');
+    need(!await db.prepare('SELECT 1 FROM users WHERE username = ?').bind(username).first(), 'Ese usuario ya existe.', 409);
+    const salt = rnd(16);
+    await db.prepare('INSERT INTO users (username, name, role, salt, hash) VALUES (?, ?, ?, ?, ?)').bind(username, name, body.role, salt, await hashPass(body.pass, salt)).run(); return json({ ok: 1 }, 201);
+  }
+  id = path.match(/^users\/(\d+)$/)?.[1];
+  if (m === 'PATCH' && id) {
+    if ('active' in body) {
+      need(+id !== me.id, 'No puedes quitarte el acceso a ti mismo.');
+      await db.batch([db.prepare('UPDATE users SET active = ? WHERE id = ?').bind(body.active ? 1 : 0, +id), db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(+id)]);
+    } else {
+      goodPass(body.pass); const salt = rnd(16);
+      await db.batch([db.prepare('UPDATE users SET salt = ?, hash = ? WHERE id = ?').bind(salt, await hashPass(body.pass, salt), +id), db.prepare('DELETE FROM sessions WHERE user_id = ? AND token <> ?').bind(+id, await sha(token))]);
+    }
+    return json({ ok: 1 });
+  }
+  throw new Fail(404, 'No encontrado.');
+}
+
+async function login(req, db, body, now) {
+  need(typeof body.username === 'string' && typeof body.pass === 'string' && body.username.length <= 60 && body.pass.length <= 100, 'Usuario o contraseña incorrectos.', 401);
+  const username = body.username.trim().toLowerCase();
+  const ip = req.headers.get('CF-Connecting-IP') || 'local', since = now.ms - LOCK_MIN * 6e4;
+  // Por usuario y red, por red, y por usuario en total. Así un extraño no bloquea al dueño con 5 intentos.
+  const limits = [[`u:${username}|${ip}`, TRIES], ['ip:' + ip, TRIES * 6], ['u:' + username, TRIES * 10]];
+  // Contar y anotar va en un solo paso, para que muchos intentos a la vez no se salten el límite.
+  const saved = await db.batch([db.prepare('DELETE FROM attempts WHERE at < ?').bind(since),
+    ...limits.map(([k, n]) => db.prepare('INSERT INTO attempts (key, at) SELECT ?1, ?2 WHERE (SELECT COUNT(*) FROM attempts WHERE key = ?1) < ?3').bind(k, now.ms, n))]);
+  need(saved.slice(1).every(r => r.meta.changes), `Demasiados intentos. Espera ${LOCK_MIN} minutos.`, 429);
+  const u = await db.prepare('SELECT id, name, role, salt, hash FROM users WHERE username = ? AND active = 1').bind(username).first();
+  const got = await hashPass(body.pass, u?.salt || 'sin-usuario'); // mismo tiempo exista o no el usuario
+  need(same(got, u?.hash || 'x'.repeat(64)) && u, 'Usuario o contraseña incorrectos.', 401);
+  await db.prepare('DELETE FROM attempts WHERE key = ?').bind(limits[0][0]).run();
+  return session(db, u, now);
+}
+async function session(db, u, now) {
+  const t = rnd(32);
+  await db.batch([db.prepare('DELETE FROM sessions WHERE expires < ?').bind(now.ms), db.prepare('INSERT INTO sessions (token, user_id, expires) VALUES (?, ?, ?)').bind(await sha(t), u.id, now.ms + HOURS * 36e5)]);
+  return json({ me: { name: u.name, role: u.role } }, 200, { 'Set-Cookie': cookie(t, HOURS * 3600) });
+}
+// Crea al primer dueño. Solo funciona con el código secreto y mientras no haya usuarios.
+async function setup(db, env, body, now) {
+  need(env.SETUP_CODE && typeof body.code === 'string' && same(await sha(body.code), await sha(env.SETUP_CODE)), 'Código incorrecto.', 403);
+  const username = goodUser(body.username), name = text(body.name, 40, 'Escribe tu nombre.'); goodPass(body.pass);
+  const salt = rnd(16), hash = await hashPass(body.pass, salt);
+  const u = await db.prepare("INSERT INTO users (username, name, role, salt, hash) SELECT ?, ?, 'dueno', ?, ? WHERE NOT EXISTS (SELECT 1 FROM users) RETURNING id, name, role").bind(username, name, salt, hash).first();
+  need(u, 'La cuenta del dueño ya existe.', 409);
+  return session(db, u, now);
+}
+
+const parsePromo = p => ({ ...p, dows: [...p.dows].map(Number) });
+const promosOn = async (db, day) => (await db.prepare('SELECT * FROM promos WHERE start <= ?1 AND end >= ?1').bind(day).all()).results.map(parsePromo);
+async function tickets(db) {
+  const [o, i] = await db.batch([
+    db.prepare("SELECT id, who, source, due_at, status, done, total FROM orders WHERE status IN ('pendiente', 'listo') ORDER BY due_at"),
+    db.prepare("SELECT order_id, name, qty FROM items WHERE order_id IN (SELECT id FROM orders WHERE status IN ('pendiente', 'listo'))")
+  ]);
+  return o.results.map(t => ({ ...t, done: JSON.parse(t.done), items: i.results.filter(x => x.order_id === t.id).map(x => [x.name, x.qty]) }));
+}
+async function newOrder(db, body, me, now) {
+  const who = text(body.who, 24, 'Falta la mesa o el nombre.');
+  need(['Mesa', 'Para llevar', 'WhatsApp'].includes(body.source), 'Elige el tipo de pedido.');
+  need(typeof body.ref === 'string' && /^[\w-]{8,40}$/.test(body.ref), 'Pedido no válido.');
+  const items = Object.entries(body.items || {});
+  need(items.length && items.length <= 40 && items.every(([n, q]) => Object.hasOwn(PRICE, n) && Number.isInteger(q) && q > 0 && q <= 99), 'Revisa los productos.');
+  const mins = Number.isInteger(body.mins) && body.mins >= 0 && body.mins <= 420 ? body.mins : 15;
+  // El precio siempre lo pone el servidor.
+  const promos = await promosOn(db, now.day), rows = items.map(([n, q]) => [n, q, priceOn(n, promos, now.day)]);
+  const total = rows.reduce((s, [, q, p]) => s + q * p, 0);
+  // `ref` evita que un pedido se repita si el celular lo manda dos veces.
+  const res = await db.batch([
+    db.prepare('INSERT OR IGNORE INTO orders (ref, who, source, created_at, due_at, total, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(body.ref, who, body.source, now.ms, now.ms + mins * 6e4, total, me.id),
+    ...rows.map(([n, q, p]) => db.prepare('INSERT OR IGNORE INTO items (order_id, name, qty, price) SELECT id, ?, ?, ? FROM orders WHERE ref = ? AND total = ?').bind(n, q, p, body.ref, total)),
+    db.prepare('SELECT id FROM orders WHERE ref = ?').bind(body.ref)
+  ]);
+  return json({ id: res.at(-1).results[0].id }, 201);
+}
+const MOVES = { listo: ['pendiente'], pendiente: ['listo', 'cancelado'], cobrado: ['listo'], cancelado: ['pendiente', 'listo'], regresar: ['cobrado'] };
+async function changeOrder(db, id, body, me, now) {
+  if (Array.isArray(body.done)) {
+    need(body.done.length <= 40 && body.done.every(n => Object.hasOwn(PRICE, n)), 'Pedido no válido.');
+    await db.prepare("UPDATE orders SET done = ? WHERE id = ? AND status = 'pendiente'").bind(JSON.stringify(body.done), id).run(); return json({ ok: 1 });
+  }
+  const from = Object.hasOwn(MOVES, body.status) && MOVES[body.status]; need(from, 'Cambio no válido.');
+  const to = body.status === 'regresar' ? 'listo' : body.status;
+  const marks = from.map(() => '?').join(','), paid = to === 'cobrado', closed = paid || to === 'cancelado';
+  // Un cobro o una cancelación solo se deshace el mismo día.
+  const r = await db.prepare(`UPDATE orders SET status = ?, closed_day = ?, closed_hour = ?, closed_by = ? WHERE id = ? AND status IN (${marks}) AND (closed_day IS NULL OR closed_day = ?)`)
+    .bind(to, closed ? now.day : null, closed ? Math.floor(now.hour) : null, closed ? me.id : null, id, ...from, now.day).run();
+  need(r.meta.changes, 'Ese pedido ya cambió en otro dispositivo.', 409);
+  return json({ ok: 1 });
+}
+
+const SALES = "FROM orders o WHERE o.status = 'cobrado' AND o.closed_day BETWEEN ?1 AND ?2";
+const dayRows = (db, a, b) => db.prepare(`SELECT closed_day day, SUM(total) total, COUNT(*) orders ${SALES} GROUP BY closed_day`).bind(a, b);
+const itemRows = (db, a, b) => db.prepare(`SELECT o.closed_day day, i.name, SUM(i.qty) qty, SUM(i.qty * i.price) amount FROM orders o JOIN items i ON i.order_id = o.id WHERE o.status = 'cobrado' AND o.closed_day BETWEEN ?1 AND ?2 GROUP BY o.closed_day, i.name`).bind(a, b);
+async function getReport(db, url, now) {
+  const range = url.searchParams.get('range'), date = url.searchParams.get('date') || now.day;
+  need(['dia', 'semana', 'mes'].includes(range) && isDay(date), 'Fecha no válida.');
+  const [a, b] = period(range, date), [pa] = previous(range, a);
+  const [days, items, hours, goal, gone] = await db.batch([
+    dayRows(db, pa, b), itemRows(db, pa, b),
+    db.prepare(`SELECT closed_day day, closed_hour hour, SUM(total) total ${SALES} GROUP BY closed_day, closed_hour`).bind(a, range === 'dia' ? b : a),
+    db.prepare("SELECT value FROM settings WHERE key = 'goal'"),
+    db.prepare("SELECT COUNT(*) n, COALESCE(SUM(total), 0) total FROM orders WHERE status = 'cancelado' AND closed_day BETWEEN ? AND ?").bind(a, b)
+  ]);
+  const g = +(goal.results[0]?.value || 10000);
+  return json({ ...report({ range, date, now, goal: g, days: days.results, items: items.results, hours: hours.results }), goal: g, date, cancelled: gone.results[0] });
+}
+async function listPromos(db, now) {
+  const promos = (await db.prepare('SELECT * FROM promos ORDER BY start DESC, id DESC LIMIT 12').all()).results.map(parsePromo);
+  if (!promos.length) return json({ promos: [] });
+  const a = addDays(promos.reduce((x, p) => p.start < x ? p.start : x, now.day), -28);
+  const [d, i] = await db.batch([dayRows(db, a, now.day), itemRows(db, a, now.day)]);
+  return json({ promos: promos.map(p => ({ ...p, impact: impact(p, { days: d.results, items: i.results }, now.day) })) });
+}

@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="es-MX">
+<head>
+<meta charset="utf-8">
+<title>Comanda viva XUXO'S</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <div class="logo">XUXO'S <small>Grill</small></div>
+  <div class="when" id="when"></div>
+  <button id="exit" class="ghost" type="button" hidden>Salir</button>
+</header>
+<p id="offline" role="alert" hidden>Sin conexión. Anota en papel y captura los pedidos cuando regrese.</p>
+<main id="login">
+  <form id="lf">
+    <h1>Comanda viva</h1>
+    <p id="ln">Entra con el usuario que te dio el dueño.</p>
+    <label>Usuario<input id="lu" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="30" required></label>
+    <label>Contraseña<input id="lp" name="password" type="password" autocomplete="current-password" maxlength="100" required></label>
+    <div id="first" hidden>
+      <label>Tu nombre<input id="fn" maxlength="40" autocomplete="name"></label>
+      <label>Código de instalación<input id="fc" type="password" maxlength="100" autocomplete="off"></label>
+    </div>
+    <p class="err" id="le" role="alert"></p>
+    <button class="go" id="lgo">Entrar</button>
+  </form>
+</main>
+<nav id="nav" aria-label="Pantallas" hidden></nav>
+<main id="app" hidden>
+  <section id="pedir" aria-labelledby="h1p">
+    <h1 id="h1p">Tomar pedido</h1>
+    <div class="seg" id="type" role="group" aria-label="Tipo de pedido"></div>
+    <div class="row">
+      <label class="who"><span id="wl"></span><input id="who" maxlength="24" autocomplete="off"></label>
+      <label class="who">Listo en<select id="mins"><option value="10">10 min</option><option value="15" selected>15 min</option><option value="25">25 min</option><option value="40">40 min</option><option value="60">1 hora</option></select></label>
+    </div>
+    <div id="cats" class="cats" role="group" aria-label="Menú"></div>
+    <div id="items"></div>
+    <div id="cart"></div>
+  </section>
+  <section id="parrilla" aria-labelledby="h1k">
+    <h1 id="h1k">Parrilla</h1>
+    <div class="rail" aria-hidden="true"></div>
+    <div id="tickets"></div>
+  </section>
+  <section id="dueno" aria-label="Dueño">
+    <div class="cats sub" id="sub" role="group" aria-label="Secciones del dueño"></div>
+    <div id="own"></div>
+  </section>
+</main>
+<div id="toast" role="status"><span></span><button type="button" id="undo">Deshacer</button></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
