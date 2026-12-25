@@ -17,16 +17,13 @@ Pedidos, parrilla y ventas de XUXO'S. Es un sistema aparte de la página públic
 
 El servidor revisa el permiso en cada solicitud. La sesión dura 12 horas.
 
-## Encenderla
+## Publicación
 
-    npx wrangler d1 create xuxos-comanda        # copiar el id a wrangler.jsonc
-    npx wrangler d1 execute xuxos-comanda --remote --file schema.sql
-    npx wrangler secret put SETUP_CODE          # código largo, de una sola vez
-    npx wrangler deploy
+Está en https://xuxos-comanda.bot-capacitacion-tecnica.workers.dev, con la base D1 `xuxos-comanda`. Integrar cambios en GitHub no la actualiza; se publica con `npx wrangler deploy`.
 
-Luego abrir `/#instalar`, crear la cuenta del dueño y borrar el secreto con `npx wrangler secret delete SETUP_CODE`.
+La cuenta del dueño se crea una sola vez en `/#instalar` con el código `SETUP_CODE`. Después se borra con `npx wrangler secret delete SETUP_CODE`.
 
-Antes de usarla con ventas reales: medir el tiempo de CPU del inicio de sesión en el plan contratado y programar el respaldo de la base.
+Falta antes de usarla con ventas reales: respaldo programado de la base y plan en papel si se va el internet.
 
 ## Pruebas
 

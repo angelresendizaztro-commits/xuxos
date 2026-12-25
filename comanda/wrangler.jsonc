@@ -3,7 +3,6 @@
   "main": "src/worker.js",
   "compatibility_date": "2026-12-01",
   "assets": { "directory": "public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
-  // El id se cambia por el real al crear la base en Cloudflare.
-  "d1_databases": [{ "binding": "DB", "database_name": "xuxos-comanda", "database_id": "00000000-0000-0000-0000-000000000000" }],
+  "d1_databases": [{ "binding": "DB", "database_name": "xuxos-comanda", "database_id": "5decbbde-4ed1-4cb0-b142-cb8a05952951" }],
   "observability": { "enabled": true }
 }
