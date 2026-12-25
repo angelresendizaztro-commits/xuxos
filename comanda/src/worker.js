@@ -1,4 +1,5 @@
-import { PRICE, PAY, NOTE_MAX, isDay, addDays, period, previous, priceOn, report, impact } from '../public/core.js';
+import { PRICE, PAY, NOTE_MAX, isDay, addDays, daysIn, before, period, previous, priceOn, report, impact } from '../public/core.js';
+import { fillDemo, demoInfo, clearDemo } from './demo.js';
 
 const HOURS = 12, TRIES = 5, LOCK_MIN = 15, ITER = 100000; // 100,000 es el máximo que permite Cloudflare Workers
 const json = (data, status = 200, extra = {}) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...extra } });
@@ -53,7 +54,7 @@ async function api(req, db, env, url) {
   if (m === 'POST' && path === 'logout') { await db.prepare('DELETE FROM sessions WHERE token = ?').bind(await sha(token)).run(); return json({ ok: 1 }, 200, { 'Set-Cookie': cookie('', 0) }); }
 
   // Equipo y dueño
-  if (m === 'GET' && path === 'state') return json({ me: { name: me.name, role: me.role }, now, promos: await promosOn(db, now.day), tickets: await tickets(db) });
+  if (m === 'GET' && path === 'state') return json({ demo: await fillDemo(db, now), me: { name: me.name, role: me.role }, now, promos: await promosOn(db, now.day), tickets: await tickets(db) });
   if (m === 'POST' && path === 'orders') return newOrder(db, body, me, now);
   let id = path.match(/^orders\/(\d+)$/)?.[1];
   if (m === 'PATCH' && id) return changeOrder(db, +id, body, me, now);
@@ -61,6 +62,8 @@ async function api(req, db, env, url) {
   // Solo dueño
   need(me.role === 'dueno', 'Esta parte es solo para el dueño.', 403);
   if (m === 'GET' && path === 'report') return getReport(db, url, now);
+  if (m === 'GET' && path === 'export') return getExport(db, url, now, me);
+  if (m === 'GET' && path === 'rows') return getRows(db, url, now);
   if (m === 'PUT' && path === 'goal') {
     need(Number.isInteger(body.goal) && body.goal >= 100 && body.goal <= 9999999, 'Escribe una meta válida.');
     await db.prepare("INSERT INTO settings (key, value) VALUES ('goal', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1").bind(String(body.goal)).run(); return json({ ok: 1 });
@@ -71,11 +74,12 @@ async function api(req, db, env, url) {
     const v = ['opening', 'spent', 'counted'].map(k => amount(body[k], 9999999, 'Revisa las cantidades.')), note = typeof body.note === 'string' ? body.note.trim().slice(0, 120) : '';
     await db.prepare('INSERT INTO cash (day, opening, spent, counted, note, closed_at, closed_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(day) DO UPDATE SET opening = ?2, spent = ?3, counted = ?4, note = ?5, closed_at = ?6, closed_by = ?7').bind(body.day, ...v, note, now.ms, me.id).run(); return json({ ok: 1 });
   }
-  if (path === 'costs' && m === 'GET') return json({ costs: await getCosts(db), goal: await getGoal(db) });
+  if (path === 'costs' && m === 'GET') return json({ costs: await getCosts(db), goal: await getGoal(db), demo: await demoInfo(db) });
   if (path === 'costs' && m === 'PUT') {
     const list = Object.entries(body.costs || {}); need(list.length && list.length <= 60 && list.every(([n]) => Object.hasOwn(PRICE, n)), 'Producto no válido.');
     await db.batch(list.map(([n, c]) => c === null ? db.prepare('DELETE FROM costs WHERE product = ?').bind(n) : db.prepare('INSERT INTO costs (product, cost) VALUES (?1, ?2) ON CONFLICT(product) DO UPDATE SET cost = ?2').bind(n, amount(c, 9999, `Revisa el costo de ${n}.`)))); return json({ ok: 1 });
   }
+  if (path === 'demo' && m === 'DELETE') { need(body.confirm === true, 'Falta confirmar.'); need(await clearDemo(db), 'Ya no hay datos de ejemplo.', 409); return json({ ok: 1 }); }
   if (path === 'promos' && m === 'GET') return listPromos(db, now);
   if (path === 'promos' && m === 'POST') {
     const name = text(body.name, 40, 'Ponle nombre a la promoción.');
@@ -219,6 +223,41 @@ async function getReport(db, url, now) {
     db.prepare("SELECT COUNT(*) n, COALESCE(SUM(total), 0) total FROM orders WHERE status = 'cancelado' AND closed_day BETWEEN ? AND ?").bind(a, b)
   ]);
   return json({ ...report({ range, date, now, goal: g, days: days.results, items: items.results, hours: hours.results, costs }), goal: g, date, cancelled: gone.results[0] });
+}
+/* Todo lo que necesita el Excel de un corte, ya sumado. El detalle va aparte, en partes (getRows). */
+function cutRange(url, now) {
+  const a = url.searchParams.get('from'), b = url.searchParams.get('to');
+  need(isDay(a) && isDay(b) && a <= b && b <= now.day, 'Revisa las fechas del corte.'); need(daysIn(a, b) <= 366, 'El corte puede llevar hasta un año.');
+  return [a, b];
+}
+async function getExport(db, url, now, me) {
+  const [a, b] = cutRange(url, now), [pa, pb] = before(a, b);
+  const [days, items, hours, sources, gone, cash, was, promos] = await db.batch([
+    db.prepare(`SELECT closed_day day, COUNT(*) orders, SUM(total) total, SUM(CASE WHEN pay = 'efectivo' THEN total ELSE 0 END) efectivo, SUM(CASE WHEN pay = 'tarjeta' THEN total ELSE 0 END) tarjeta, SUM(CASE WHEN pay = 'transferencia' THEN total ELSE 0 END) transferencia ${SALES} GROUP BY closed_day ORDER BY closed_day`).bind(a, b),
+    itemRows(db, a, b),
+    db.prepare(`SELECT closed_day day, closed_hour hour, SUM(total) total ${SALES} GROUP BY closed_day, closed_hour`).bind(a, b),
+    db.prepare(`SELECT source, COUNT(*) orders, SUM(total) total ${SALES} GROUP BY source ORDER BY total DESC`).bind(a, b),
+    db.prepare("SELECT COUNT(*) n, COALESCE(SUM(total), 0) total FROM orders WHERE status = 'cancelado' AND closed_day BETWEEN ? AND ?").bind(a, b),
+    db.prepare("SELECT c.day, c.opening, c.spent, c.counted, c.note, COALESCE((SELECT SUM(total) FROM orders WHERE status = 'cobrado' AND closed_day = c.day AND pay = 'efectivo'), 0) sales FROM cash c WHERE c.day BETWEEN ? AND ? ORDER BY c.day").bind(a, b),
+    db.prepare(`SELECT COUNT(*) orders, COALESCE(SUM(total), 0) total, (SELECT MIN(closed_day) FROM orders WHERE status = 'cobrado') since ${SALES}`).bind(pa, pb),
+    db.prepare('SELECT * FROM promos WHERE start <= ?2 AND end >= ?1 ORDER BY start').bind(a, b)
+  ]);
+  const costs = await getCosts(db), list = promos.results.map(parsePromo), w = was.results[0];
+  let effect = [];
+  if (list.length) {
+    const from = addDays(list.reduce((x, p) => p.start < x ? p.start : x, a), -28), [d, i] = await db.batch([dayRows(db, from, now.day), itemRows(db, from, now.day)]);
+    effect = list.map(p => ({ ...p, impact: impact(p, { days: d.results, items: i.results, costs }, now.day) }));
+  }
+  return json({ from: a, to: b, now, by: me.name, demo: !!await demoInfo(db), goal: await getGoal(db), costs, days: days.results, items: items.results, hours: hours.results, sources: sources.results, cancelled: gone.results[0], cash: cash.results, promos: effect, prev: { from: pa, to: pb, orders: w.orders, total: w.total, full: !!w.since && w.since <= pa } });
+}
+const PAGE = 500;
+async function getRows(db, url, now) {
+  const [a, b] = cutRange(url, now), after = Number(url.searchParams.get('after') || 0); need(Number.isInteger(after) && after >= 0, 'Solicitud no válida.');
+  const o = (await db.prepare("SELECT o.id, o.who, o.source, o.status, o.total, o.pay, o.closed_day day, o.created_at at, COALESCE(u.name, 'Ejemplo') by FROM orders o LEFT JOIN users u ON u.id = o.closed_by WHERE o.id > ?3 AND o.status IN ('cobrado', 'cancelado') AND o.closed_day BETWEEN ?1 AND ?2 ORDER BY o.id LIMIT ?4").bind(a, b, after, PAGE).all()).results;
+  if (!o.length) return json({ orders: [], next: 0 });
+  const i = (await db.prepare("SELECT i.order_id, i.name, i.note, i.qty, i.price FROM items i JOIN orders o ON o.id = i.order_id WHERE o.id BETWEEN ? AND ? AND o.status IN ('cobrado', 'cancelado') AND o.closed_day BETWEEN ? AND ? ORDER BY i.id").bind(o[0].id, o.at(-1).id, a, b).all()).results;
+  const by = {}; for (const x of i) (by[x.order_id] ??= []).push([x.name, x.note, x.qty, x.price]);
+  return json({ orders: o.map(x => ({ ...x, items: by[x.id] || [] })), next: o.length === PAGE ? o.at(-1).id : 0 });
 }
 async function listPromos(db, now) {
   const promos = (await db.prepare('SELECT * FROM promos ORDER BY start DESC, id DESC LIMIT 12').all()).results.map(parsePromo);

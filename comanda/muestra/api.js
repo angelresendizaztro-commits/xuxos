@@ -1,5 +1,5 @@
 // Muestra sin servidor: ventas inventadas, siempre iguales, en memoria. Fecha fija: viernes 18 de diciembre de 2026.
-import { PRICE, addDays, dow, isOpen, span, period, priceOn, promoOn, report, impact } from './core.js';
+import { PRICE, isDay, addDays, daysIn, before, total, dow, isOpen, span, period, priceOn, promoOn, report, impact } from './core.js';
 export const DEMO = true;
 const T0 = Date.now(), BASE = Date.UTC(2026, 11, 19, 2, 12), TODAY = '2026-12-18';
 const now = () => { const ms = BASE + Date.now() - T0; return { day: TODAY, hour: 20.2 + (Date.now() - T0) / 36e5, ms }; };
@@ -69,6 +69,13 @@ export async function call(method, path, b) {
   }
   if (me.role !== 'dueno') throw Object.assign(new Error('Esta parte es solo para el dueño.'), { status: 403 });
   if (key === 'GET report') { const q = new URLSearchParams(qs), range = q.get('range'), date = q.get('date') || TODAY, [x, y] = period(range, date), c = x <= TODAY && y >= TODAY ? cancelled : []; return { ...report({ range, date, now: now(), goal, ...rows(), costs }), goal, date, cancelled: { n: c.length, total: c.reduce((s, k) => s + k.total, 0) } }; }
+  if (key === 'GET export' || key === 'GET rows') {
+    const q = new URLSearchParams(qs), a = q.get('from'), z = q.get('to'); if (!isDay(a) || !isDay(z) || a > z || z > TODAY) no('Revisa las fechas del corte.'); if (daysIn(a, z) > 366) no('El corte puede llevar hasta un año.');
+    const inside = (x, y) => sales.filter(s => s.day >= x && s.day <= y), p = inside(a, z), off = TODAY >= a && TODAY <= z ? cancelled : [], sum = (l, k) => total(l.filter(s => s.pay === k), 'total');
+    if (key === 'GET rows') return { orders: [...p.map((s, i) => ({ id: s.t?.id ?? i + 1, who: s.t?.who ?? 'Ejemplo', source: s.t?.source ?? 'Mesa', status: 'cobrado', total: s.total, pay: s.pay, day: s.day, at: Date.parse(s.day + 'T00:00:00-06:00') + s.hour * 36e5, by: s.t ? me.name : 'Ejemplo', items: s.items.map(([n, k, c]) => [n, '', k, c]) })), ...off.map(t => ({ id: t.id, who: t.who, source: t.source, status: 'cancelado', total: t.total, pay: null, day: TODAY, at: 0, by: me.name, items: t.items.map(i => [i.name, i.note, i.qty, priceOn(i.name, promos, TODAY)]) }))], next: 0 };
+    const all = rows(), cut = l => l.filter(x => x.day >= a && x.day <= z), [pa, pb] = before(a, z), w = inside(pa, pb), src = {}; for (const s of p) { const g = src[s.t?.source ?? 'Mesa'] ??= { source: s.t?.source ?? 'Mesa', orders: 0, total: 0 }; g.orders++; g.total += s.total; }
+    return { from: a, to: z, now: now(), by: me.name, demo: true, goal, costs, days: cut(all.days).map(d => { const l = sales.filter(s => s.day === d.day); return { ...d, efectivo: sum(l, 'efectivo'), tarjeta: sum(l, 'tarjeta'), transferencia: sum(l, 'transferencia') }; }), items: cut(all.items), hours: cut(all.hours), sources: Object.values(src).sort((x, y) => y.total - x.total), cancelled: { n: off.length, total: total(off, 'total') }, cash: Object.entries(cash).filter(([d]) => d >= a && d <= z).sort().map(([day, c]) => ({ day, ...c, sales: cashOf(day) })), promos: promos.filter(x => x.start <= z && x.end >= a).map(x => ({ ...x, impact: impact(x, { ...all, costs }, TODAY) })), prev: { from: pa, to: pb, orders: w.length, total: total(w, 'total'), full: sales[0].day <= pa } };
+  }
   if (key === 'PUT goal') { goal = b.goal; return {}; }
   if (key === 'GET promos') return { promos: promos.map(p => ({ ...p, impact: impact(p, { ...rows(), costs }, TODAY) })), costs };
   if (key === 'POST promos') { if (!b.name.trim()) no('Ponle nombre a la promoción.'); if (!(b.price > 0 && b.price < PRICE[b.product])) no('El precio de promoción debe ser menor al normal.'); if (!b.dows.length) no('Elige al menos un día.'); if (!b.start || !b.end || b.start > b.end) no('Revisa las fechas.'); promos.unshift({ ...b, id: Date.now() }); return {}; }

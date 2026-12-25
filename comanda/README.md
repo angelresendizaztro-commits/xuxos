@@ -5,15 +5,24 @@ Pedidos, parrilla y ventas de XUXO'S. Es un sistema aparte de la página públic
 - `public/`: pantallas. `core.js` tiene el menú, los precios y las cuentas; lo usa también el servidor.
 - `src/worker.js`: inicio de sesión, permisos y datos.
 - Ingredientes que se quitan con un toque: `WITHOUT` en `public/core.js`. Falta que XUXO'S confirme la lista.
+- `public/excel.js` arma el reporte en Excel y `public/xlsx.js` escribe el archivo, sin librerías externas.
 - `muestra/api.js`: reemplaza a `public/api.js` para enseñar la comanda con ventas de ejemplo.
 
 **Si cambia un precio, hay que cambiarlo en `public/core.js` y en `../js/pagina.js`.**
+
+## Excel
+
+Dueño > Excel. Se elige de qué fecha a qué fecha, hasta 366 días, y se descarga. Lleva resumen, ventas por día, días y horas, productos, caja, promociones, una hoja para restar gastos, pedidos y detalle. Solo el dueño puede bajarlo.
 
 ## Cuentas
 
 - Debe haber en caja = con lo que se abrió + ventas en efectivo - lo que salió de la caja.
 - Ganancia = venta - costo de preparar. Usa el costo capturado hoy, también para fechas pasadas, y no resta renta, sueldos ni gastos.
 - Una base anterior al corte de caja se actualiza con `migracion-caja.sql`.
+
+## Datos de ejemplo
+
+`demo.sql` activa 12 semanas de ventas inventadas para demostrar la comanda (`src/demo.js`). Se completan solas hasta la hora actual y la pantalla avisa que son de ejemplo. El dueño las borra en Ajustes, "Borrar datos de ejemplo", y la comanda queda en cero.
 
 ## Accesos
 
