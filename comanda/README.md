@@ -15,6 +15,10 @@ Pedidos, parrilla y ventas de XUXO'S. Es un sistema aparte de la página públic
 - Ganancia = venta - costo de preparar. Usa el costo capturado hoy, también para fechas pasadas, y no resta renta, sueldos ni gastos.
 - Una base anterior al corte de caja se actualiza con `migracion-caja.sql`.
 
+## Datos de ejemplo
+
+`demo.sql` activa 12 semanas de ventas inventadas para demostrar la comanda (`src/demo.js`). Se completan solas hasta la hora actual y la pantalla avisa que son de ejemplo. El dueño las borra en Ajustes, "Borrar datos de ejemplo", y la comanda queda en cero.
+
 ## Accesos
 
 | Tipo | Ve |

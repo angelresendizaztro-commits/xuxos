@@ -111,3 +111,4 @@ form label{display:grid;gap:4px;font-size:14px;color:var(--soft)}form input,form
 
 summary{min-height:44px;display:flex;align-items:center;font-weight:800;cursor:pointer}summary::before{content:'+';margin-right:10px;font-size:22px;color:var(--fire)}details[open] summary::before{content:'–'}
 @media(max-width:480px){#sub{gap:4px;justify-content:space-between}#sub button{padding:0 8px;font-size:14px}}
+.sample{background:var(--gold);color:#17120a;text-align:center;font-weight:800;font-size:14px;padding:6px 12px;margin:0}.wipe{background:var(--up);border-radius:16px;padding:18px;margin-top:14px;display:grid;gap:10px}.wipe .row{display:flex;flex-wrap:wrap;gap:10px}.wipe .act{width:auto;padding:0 20px;background:var(--red);color:#fff}
