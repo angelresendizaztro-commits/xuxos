@@ -1,16 +1,18 @@
-import { MENU, PRICE, WITHOUT, CATEGORY, NOTE_MAX, priceOn, move, period, shortDay, addDays } from './core.js';
+import { MENU, PRICE, WITHOUT, CATEGORY, NOTE_MAX, PAY, priceOn, move, period, shortDay, addDays } from './core.js';
 import { call, DEMO } from './api.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => (n < 0 ? '-$' : '$') + Math.abs(Math.round(n)).toLocaleString('es-MX');
+const cents = n => (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('es-MX', { minimumFractionDigits: Math.round(n * 100) % 100 ? 2 : 0, maximumFractionDigits: 2 });
+const read = v => { const t = String(v).replace(/[$,\s]/g, ''); return /^\d+(\.\d{1,2})?$/.test(t) ? +t : null; };
 const one = n => n.toLocaleString('es-MX', { maximumFractionDigits: 1 });
 const hour = ms => new Intl.DateTimeFormat('es-MX', { timeZone: 'America/Mexico_City', hour: 'numeric', minute: '2-digit', hour12: true }).format(ms).replace(/\s?a\.\s?m\./, ' AM').replace(/\s?p\.\s?m\./, ' PM');
 const seg = (list, on, attr) => list.map(([v, t]) => `<button type="button" data-${attr}="${v}" aria-pressed="${v === on}">${t}</button>`).join('');
 
 let me = null, now = null, skew = 0, promos = [], tickets = [], view = 'pedir', sub = 'ventas', known = new Set();
 let cat = 'Tacos', type = 'Mesa', cart = [], edit = null, ref = null, sending = false; // cart: renglones { name, qty, note }
-let range = 'semana', date = null, by = 'qty', rep = null, undo = null, timer = 0;
+let range = 'semana', date = null, by = 'qty', rep = null, paying = 0, cashDay = null, box = null, undo = null, timer = 0;
 
 /* Entrar y salir */
 const first = location.hash === '#instalar' && !DEMO;
@@ -115,7 +117,7 @@ function drawTickets() {
     const ok = k.status === 'listo', late = t > k.due_at && !ok, isNew = known.size && !known.has(k.id);
     return `<article class="tk ${ok ? 'ok' : ''} ${isNew ? 'new' : ''}"><h3>${esc(k.who)}</h3><div class="m"><span>N.º ${k.id} · ${esc(k.source)}</span><span class="${late ? 'late' : ''}">${late ? 'Atrasado' : 'Para las ' + hour(k.due_at)}</span></div>
     <ul>${k.items.map(l => { const d = ok || k.done.includes(l.id); return `<li class="${l.note ? 'chg' : ''}"><button type="button" data-n="${k.id}" data-x="${l.id}" aria-pressed="${d}"><b>${l.qty}</b><span>${esc(l.name)}${l.note ? `<strong>${esc(l.note)}</strong>` : ''}</span>${l.note ? `<i>${d ? '✓ Revisado' : 'Revisar'}</i>` : ''}</button></li>`; }).join('')}</ul>
-    <button type="button" class="act" data-n="${k.id}">${ok ? 'Cobrar ' + money(k.total) : 'Marcar listo'}</button><button type="button" class="del" data-n="${k.id}">Cancelar pedido</button></article>`;
+    ${ok && paying === k.id ? `<p class="how2">¿Cómo pagó ${money(k.total)}?</p><div class="pay">${Object.entries(PAY).map(([v, t]) => `<button type="button" class="act" data-n="${k.id}" data-pay="${v}">${t}</button>`).join('')}</div><button type="button" class="del" data-n="${k.id}" data-back="1">Regresar</button>` : `<button type="button" class="act" data-n="${k.id}">${ok ? 'Cobrar ' + money(k.total) : 'Marcar listo'}</button><button type="button" class="del" data-n="${k.id}">Cancelar pedido</button>`}</article>`;
   }).join('') || '<p class="empty">No hay pedidos pendientes. Manda uno desde Tomar pedido.</p>';
   tickets.forEach(k => known.add(k.id)); known.add(0);
   if ($('tickets').innerHTML !== html) $('tickets').innerHTML = html;
@@ -129,21 +131,24 @@ $('tickets').onclick = e => {
   const k = tickets.find(t => t.id === +b.dataset.n); if (!k) return;
   if (b.dataset.x) { if (k.status === 'listo') return; const x = +b.dataset.x; change(k.id, { done: k.done.includes(x) ? k.done.filter(d => d !== x) : [...k.done, x] }); return; }
   if (b.classList.contains('act') && k.status !== 'listo' && k.items.some(l => l.note && !k.done.includes(l.id))) return toast('Primero revisa y palomea lo marcado en rojo.');
+  if (b.dataset.back) { paying = 0; return drawTickets(); }
+  if (k.status === 'listo' && b.className === 'act' && !b.dataset.pay) { paying = k.id; drawTickets(); document.querySelector('[data-pay]')?.focus(); return; }
   b.disabled = true;
   if (b.className === 'del') change(k.id, { status: 'cancelado' }, `Se canceló ${k.who}`, 'pendiente');
-  else if (k.status === 'listo') change(k.id, { status: 'cobrado' }, `${money(k.total)} sumados a la venta`, 'regresar');
+  else if (k.status === 'listo') change(k.id, { status: 'cobrado', pay: b.dataset.pay }, `${money(k.total)} en ${PAY[b.dataset.pay].toLowerCase()}`, 'regresar');
   else change(k.id, { status: 'listo' }, `${k.who} está listo`, 'pendiente');
 };
 
 /* Dueño */
 $('sub').onclick = e => { const b = e.target.closest('button'); if (b) { sub = b.dataset.s; drawOwner(); } };
 async function drawOwner() {
-  $('sub').innerHTML = seg([['ventas', 'Ventas'], ['promos', 'Promociones'], ['users', 'Usuarios']], sub, 's');
+  $('sub').innerHTML = seg([['ventas', 'Ventas'], ['caja', 'Caja'], ['promos', 'Promociones'], ['ajustes', 'Ajustes']], sub, 's');
   const s = sub;
   try {
-    const data = await call('GET', s === 'ventas' ? `report?range=${range}&date=${date}` : s);
+    const get = { ventas: () => call('GET', `report?range=${range}&date=${date}`), caja: () => call('GET', 'cash?day=' + (cashDay || now.day)), promos: () => call('GET', 'promos'), ajustes: async () => ({ ...await call('GET', 'costs'), ...await call('GET', 'users') }) };
+    const data = await get[s]();
     if (s !== sub || !me) return;
-    if (s === 'ventas') { rep = data; drawSales(); } else s === 'promos' ? drawPromos(data.promos) : drawUsers(data.users);
+    if (s === 'ventas') { rep = data; drawSales(); } else if (s === 'caja') { box = data; drawCash(); } else if (s === 'promos') drawPromos(data); else drawSettings(data);
   } catch (e) { fail(e); }
 }
 const TACO = `<path d="M14 52A40 42 0 0 1 95 44L90 56H14Z" fill="#a85f14"/><path d="M5 46Q3 36 12 33 10 22 21 21 22 10 33 12 39 1 49 7 60 0 67 9 79 8 80 19 91 21 89 32 97 37 92 47Z" fill="#3f8f3a"/><path d="M12 44Q16 24 34 20 50 12 66 20 82 25 86 44Z" fill="#6b3014"/><g fill="#c9283c"><circle cx="24" cy="27" r="6"/><circle cx="46" cy="15" r="6.5"/><circle cx="71" cy="21" r="6"/></g><g fill="#fff"><circle cx="35" cy="21" r="3"/><circle cx="59" cy="16" r="3"/><circle cx="80" cy="32" r="3"/></g><path d="M4 56Q8 27 48 27 88 27 92 56 92 60 88 60H8Q4 60 4 56Z" fill="#fff3d6" stroke="#17120a" stroke-width="3"/><g fill="#d99a3d"><circle cx="28" cy="43" r="3"/><circle cx="50" cy="36" r="3.5"/><circle cx="68" cy="48" r="3"/><circle cx="44" cy="51" r="2.5"/></g>`;
@@ -162,28 +167,29 @@ function drawSales() {
     return `<div class="col ${ok ? 'ok' : ''} ${b.now ? 'now' : ''} ${b.future ? 'fut' : ''}"><u>${money(b.value)}</u><div class="plot"><s style="height:${b.value / max * H}px"></s>${b.goal ? `<i style="bottom:${b.goal / max * H}px"></i>` : ''}</div><span>${b.label}</span>${goals ? `<em>${ok ? '✓ Meta' : b.future ? '' : b.now ? 'En curso' : 'Faltó'}</em>` : ''}</div>`;
   }).join('');
   const pct = r.before ? Math.round((r.sold / r.before - 1) * 100) : null, best = r.bars.reduce((a, b) => b.value > a.value ? b : a, r.bars[0]);
-  const top = [...r.top].sort((a, b) => b[by] - a[by]).slice(0, 8), was = by === 'qty' ? 'was' : 'wasAmount', f = by === 'qty' ? n => one(n) : money;
+  const top = r.top.filter(t => t[by] !== null).sort((a, b) => b[by] - a[by]).slice(0, 8), was = { qty: 'was', amount: 'wasAmount', profit: 'wasProfit' }[by], most = Math.max(1, top[0]?.[by] || 0), f = by === 'qty' ? n => one(n) : money;
   const last = period(range, now.day)[1];
   $('own').innerHTML = `
   <div class="ctl"><div class="seg" id="rg" role="group" aria-label="Periodo">${seg([['dia', 'Día'], ['semana', 'Semana'], ['mes', 'Mes']], range, 'r')}</div>
     <div class="step"><button type="button" data-m="-1" aria-label="Anterior">‹</button><span>${r.title}</span><button type="button" data-m="1" aria-label="Siguiente" ${r.to >= last ? 'disabled' : ''}>›</button></div></div>
   <div class="hero"><div><h1>${head}</h1><p class="say">${say}</p>
-    <div class="three"><div><b>${money(r.sold)}</b><span>vendido</span></div><div><b>${money(r.target)}</b><span>meta</span></div><div><b>${money(Math.max(0, left))}</b><span>${r.live || left <= 0 ? 'falta' : 'faltó'}</span></div></div>
-    <form class="meta" id="gf"><label for="goal">Cambiar meta semanal: $</label><input id="goal" inputmode="numeric" maxlength="9" value="${r.goal.toLocaleString('es-MX')}"></form></div>
+    <div class="three"><div><b>${money(r.sold)}</b><span>vendido</span></div><div><b>${money(r.target)}</b><span>meta</span></div><div><b>${money(Math.max(0, left))}</b><span>${r.live || left <= 0 ? 'falta' : 'faltó'}</span></div></div></div>
     ${r.target ? `<div><div class="tacos" role="img" aria-label="${one(full)} de 10 tacos llenos">${tacos}</div><p class="key">Cada taco son ${money(unit)}. Llena los 10 y llegas a la meta.</p></div>` : ''}</div>
   <div class="h2"><h2>${{ dia: 'A qué hora se vende', semana: 'Cómo va cada día', mes: 'Cómo va cada semana' }[r.range]}</h2></div>
   <div class="cols">${cols}</div>
   <p class="note">${goals ? `La línea punteada es la meta de cada ${r.range === 'semana' ? 'día' : 'semana'}. Verde: se llegó.` : best.value ? `La hora más fuerte: ${best.label}.` : 'Todavía no hay ventas.'}</p>
-  <div class="stats"><div><b>${r.orders}</b><span>pedidos cobrados</span></div><div><b>${money(r.orders ? r.sold / r.orders : 0)}</b><span>promedio por pedido</span></div>
-    <div><b>${pct === null ? 'Sin datos' : pct === 0 ? 'Igual' : `${pct > 0 ? '▲' : '▼'} ${Math.abs(pct)}%`}</b><span>contra ${w[2]}${r.live && r.range !== 'dia' ? ', a estas fechas' : ''}</span></div>
-    <div><b>${r.cancelled.n}</b><span>cancelados${r.cancelled.n ? `, ${money(r.cancelled.total)}` : ''}</span></div></div>
-  <div class="h2"><h2>Lo más vendido ${r.live ? w[0] : w[1]}</h2><div class="seg sm" id="by" role="group" aria-label="Ordenar por">${seg([['qty', 'Por piezas'], ['amount', 'Por dinero']], by, 'b')}</div></div>
-  <div class="two">${top.map((t, i) => { const d = t[by] - t[was]; return `<div class="b"><i>${i + 1}</i><span>${esc(t.name)}</span><b>${f(t[by])}</b><s style="width:${t[by] / top[0][by] * 100}%"></s><small>${!r.before ? '' : d === 0 ? 'Igual que antes' : `${d > 0 ? '▲' : '▼'} ${f(Math.abs(d))} ${d > 0 ? 'más' : 'menos'} que ${w[2]}`}</small></div>`; }).join('') || '<p class="note">Aún no hay ventas en estas fechas.</p>'}</div>`;
+  <div class="stats"><div><b>${r.orders}</b><span>pedidos cobrados</span></div><div><b>${pct === null ? 'Sin datos' : pct === 0 ? 'Igual' : `${pct > 0 ? '▲' : '▼'} ${Math.abs(pct)}%`}</b><span>contra ${w[2]}${r.live && r.range !== 'dia' ? ', a estas fechas' : ''}</span></div>
+    <div><b>${r.top.length && r.missing.length === r.top.length ? 'Falta el costo' : money(r.profit)}</b><span>${r.missing.length ? 'ganancia, solo de lo que ya tiene costo' : 'ganancia, antes de renta, sueldos y gastos'}</span></div></div>
+  ${r.cancelled.n ? `<p class="warn">${r.cancelled.n === 1 ? 'Se canceló 1 pedido' : `Se cancelaron ${r.cancelled.n} pedidos`} por ${money(r.cancelled.total)}. Pregunta qué pasó.</p>` : ''}
+  <div class="h2"><h2>${by === 'profit' ? 'Lo que más deja' : 'Lo más vendido'} ${r.live ? w[0] : w[1]}</h2><div class="seg sm" id="by" role="group" aria-label="Ordenar por">${seg([['qty', 'Por piezas'], ['amount', 'Por venta'], ['profit', 'Por ganancia']], by, 'b')}</div></div>
+  <div class="two">${top.map((t, i) => { const d = t[by] - t[was]; return `<div class="b"><i>${i + 1}</i><span>${esc(t.name)}</span><b>${f(t[by])}</b><s style="width:${Math.max(0, t[by] / most * 100)}%"></s><small>${by === 'profit' && t.qty ? `Deja ${money(t.profit / t.qty)} por pieza. ` : ''}${!r.before ? '' : d === 0 ? 'Igual que antes' : `${d > 0 ? '▲' : '▼'} ${f(Math.abs(d))} ${d > 0 ? 'más' : 'menos'} que ${w[2]}`}</small></div>`; }).join('') || `<p class="note">${r.top.length ? 'Captura los costos en Ajustes para ver esto.' : 'Aún no hay ventas en estas fechas.'}</p>`}</div>
+  ${by === 'profit' && r.missing.length && top.length ? `<p class="note">Falta el costo de: ${r.missing.map(esc).join(', ')}. Se captura en Ajustes.</p>` : ''}`;
 }
 $('own').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.r) { range = b.dataset.r; date = now.day; drawOwner(); }
   else if (b.dataset.m) { date = move(range, date, +b.dataset.m); if (date > now.day) date = now.day; drawOwner(); }
+  else if (b.dataset.cd) { cashDay = addDays(box.day, +b.dataset.cd); drawOwner(); }
   else if (b.dataset.b) { by = b.dataset.b; drawSales(); }
   else if (b.dataset.end) { try { await call('PATCH', 'promos/' + b.dataset.end, {}); toast('La promoción terminó'); await load(); drawOwner(); drawOrder(); } catch (x) { fail(x); } }
   else if (b.dataset.off) { try { await call('PATCH', 'users/' + b.dataset.off, { active: b.dataset.on === '1' }); drawOwner(); } catch (x) { fail(x); } }
@@ -192,6 +198,8 @@ $('own').onclick = async e => {
 $('own').onsubmit = async e => {
   e.preventDefault(); const f = e.target, err = f.querySelector('.err');
   try {
+    if (f.id === 'cf') { const v = cashForm(); if (Object.values(v).some(x => x === null)) { err.textContent = 'Escribe las tres cantidades. Si no hubo, pon 0.'; return; } await call('PUT', 'cash', { day: box.day, ...v, note: $('cn').value }); toast('Corte guardado'); }
+    if (f.id === 'kf') { const o = {}; for (const i of f.querySelectorAll('[data-k]')) { const v = i.value.trim() ? read(i.value) : null; if (i.value.trim() && v === null) { err.textContent = `Revisa el costo de ${i.dataset.k}.`; i.focus(); return; } o[i.dataset.k] = v; } await call('PUT', 'costs', { costs: o }); toast('Costos guardados'); }
     if (f.id === 'gf') { const v = +$('goal').value.replace(/\D/g, ''); await call('PUT', 'goal', { goal: v }); toast('Meta guardada'); }
     if (f.id === 'pf') { await call('POST', 'promos', { name: $('pn').value, product: $('pp').value, price: +$('pc').value, start: $('ps').value, end: $('pe').value, dows: [...f.querySelectorAll('.dw input:checked')].map(i => +i.value) }); toast('Promoción guardada'); await load(); drawOrder(); }
     if (f.id === 'uf') { await call('POST', 'users', { name: $('un').value, username: $('uu').value, pass: $('uw').value, role: $('ur').value }); toast('Usuario creado'); }
@@ -199,35 +207,69 @@ $('own').onsubmit = async e => {
     drawOwner();
   } catch (x) { if (err && x.status === 400 || x.status === 409) err ? err.textContent = x.message : toast(x.message); else fail(x); }
 };
-$('own').addEventListener('change', e => { if (e.target.id === 'goal') e.target.form.requestSubmit(); });
+$('own').addEventListener('input', e => { if (e.target.form?.id === 'cf') cashSum(); if (e.target.form?.id === 'pf') promoHint(); });
+
+/* Corte de caja */
+const cashForm = () => ({ opening: read($('co').value), spent: read($('cs').value), counted: read($('cc').value) });
+const verdictOf = d => Math.abs(d) < .005 ? ['Cuadra', 'ok'] : d < 0 ? [`Faltan ${cents(-d)}`, 'bad'] : [`Sobran ${cents(d)}`, 'mid'];
+function cashSum() {
+  const v = cashForm(), must = (v.opening || 0) + (box.sales.efectivo || 0) - (v.spent || 0);
+  $('must').textContent = cents(must);
+  const [t, c] = v.counted === null ? ['Cuenta el efectivo', ''] : verdictOf(Math.round((v.counted - must) * 100) / 100);
+  $('cv').textContent = t; $('cv').className = 'cv ' + c;
+}
+function drawCash() {
+  const b = box, c = b.close, val = (x, y) => c ? c[x] : y, old = b.day < addDays(now.day, -7), all = Object.values(b.sales).reduce((x, y) => x + y, 0);
+  $('own').innerHTML = `<div class="ctl"><h1>¿Cuadra la caja?</h1><div class="step"><button type="button" data-cd="-1" aria-label="Día anterior">‹</button><span>${b.day === now.day ? 'Hoy, ' : ''}${shortDay(b.day)}</span><button type="button" data-cd="1" aria-label="Día siguiente" ${b.day >= now.day ? 'disabled' : ''}>›</button></div></div>
+  <div class="two"><form class="cash" id="cf">
+    <label><span>Con lo que se abrió</span><input id="co" inputmode="decimal" maxlength="12" value="${val('opening', b.opening)}"></label>
+    <div><span>Más ventas en efectivo</span><b>${cents(b.sales.efectivo || 0)}</b></div>
+    <label><span>Menos lo que salió de la caja</span><input id="cs" inputmode="decimal" maxlength="12" value="${val('spent', 0)}"></label>
+    <div class="must"><span>Debe haber</span><b id="must"></b></div>
+    <label><span>¿Cuánto contaste?</span><input id="cc" inputmode="decimal" maxlength="12" value="${val('counted', '')}"></label>
+    <p id="cv" class="cv" role="status"></p>
+    <label class="wide"><span>Nota, si algo no cuadra</span><input id="cn" maxlength="120" value="${esc(val('note', ''))}"></label>
+    <p class="err" role="alert"></p>${old ? '<p class="note">Este corte ya no se puede cambiar.</p>' : `<button class="go">${c ? 'Corregir corte' : 'Guardar corte'}</button>`}</form>
+  <div><h2>Cómo pagaron</h2>
+    ${[...Object.entries(PAY), ...(b.sales.otro ? [['otro', 'Sin registrar']] : [])].map(([k, t]) => `<div class="b nb"><span>${t}</span><b>${money(b.sales[k] || 0)}</b><s style="width:${all ? (b.sales[k] || 0) / all * 100 : 0}%"></s><small>${{ tarjeta: 'Debe ser igual al cierre de tu terminal.', transferencia: 'Revísalo en tu banco.' }[k] || ''}</small></div>`).join('')}
+    <h2>Últimos cortes</h2>${b.history.map(h => { const [t, k] = verdictOf(Math.round(h.diff * 100) / 100); return `<div class="hist"><span>${shortDay(h.day)}</span><b class="${k}">${k === 'ok' ? '✓ ' : ''}${t}</b></div>`; }).join('') || '<p class="note">Aquí aparecerán los cortes que guardes.</p>'}</div></div>`;
+  cashSum();
+}
 
 /* Promociones */
 const DOW = [[2, 'Mar'], [3, 'Mié'], [4, 'Jue'], [5, 'Vie'], [6, 'Sáb'], [0, 'Dom']];
-function drawPromos(list) {
+let costNow = {};
+const promoHint = () => { const n = $('pp').value, p = +$('pc').value, c = costNow[n]; $('ph').textContent = !p ? '' : c == null ? 'Captura su costo en Ajustes para saber cuánto deja.' : p > c ? `Deja ${cents(p - c)} por pieza. Hoy deja ${cents(PRICE[n] - c)}.` : `Ojo: cuesta ${cents(c)}, a ese precio se pierde dinero.`; };
+function drawPromos({ promos: list, costs }) {
+  costNow = costs;
   const bars = (a, b, f) => { const m = Math.max(a, b, .01); return `<div class="pair"><span>Antes</span><div><s style="width:calc((100% - 5em) * ${(a / m).toFixed(3)})"></s>${f(a)}</div><span>Con promo</span><div class="y"><s style="width:calc((100% - 5em) * ${(b / m).toFixed(3)})"></s>${f(b)}</div></div>`; };
   const verdict = ({ before: a, during: b }) => {
     if (!b.days) return 'Todavía no hay un día completo con la promoción.';
     if (!a.days) return 'No hay ventas anteriores para comparar.';
-    const p = Math.round((b.qty / (a.qty || 1) - 1) * 100), t = Math.round(b.total - a.total);
-    return `${!a.qty ? 'Se empezó a vender' : p > 0 ? `Se vende ${p}% más` : p < 0 ? `Se vende ${-p}% menos` : 'Se vende igual'}, y el día completo deja ${t === 0 ? 'lo mismo' : `${money(Math.abs(t))} ${t > 0 ? 'más' : 'menos'}`}.`;
+    const p = Math.round((b.qty / (a.qty || 1) - 1) * 100), t = Math.round(b.total - a.total), g = a.profit === null ? null : Math.round(b.profit - a.profit);
+    return `${!a.qty ? 'Se empezó a vender' : p > 0 ? `Se vende ${p}% más` : p < 0 ? `Se vende ${-p}% menos` : 'Se vende igual'}, y el día completo vende ${t === 0 ? 'lo mismo' : `${money(Math.abs(t))} ${t > 0 ? 'más' : 'menos'}`}.${g === null ? '' : g === 0 ? ' El producto deja la misma ganancia.' : ` El producto deja ${money(Math.abs(g))} ${g > 0 ? 'más' : 'menos'} de ganancia al día.`}`;
   };
-  $('own').innerHTML = `<h1>¿Funcionó la promo?</h1><p class="note" style="margin-bottom:18px">Se compara con los mismos días de las 4 semanas anteriores. Es venta, no ganancia: falta restar lo que cuesta cada producto.</p>
+  $('own').innerHTML = `<h1>¿Funcionó la promo?</h1><p class="note" style="margin-bottom:18px">Se compara con los mismos días de las 4 semanas anteriores. La ganancia usa los costos que capturaste en Ajustes.</p>
   ${list.map(p => { const i = p.impact, on = p.end >= now.day; return `<article class="promo"><div class="h2" style="margin:0"><h2>${esc(p.name)}</h2>${on ? `<button type="button" class="ghost" data-end="${p.id}">Terminar</button>` : '<span class="note">Terminada</span>'}</div>
     <p class="note">${esc(p.product)} a ${money(p.price)}, antes ${money(PRICE[p.product])}. ${DOW.filter(([d]) => p.dows.includes(d)).map(x => x[1]).join(', ')}, del ${shortDay(p.start)} al ${shortDay(p.end)}.</p>
     <p class="ver">${verdict(i)}</p>
-    ${i.during.days && i.before.days ? `<div class="cmp"><div><h3>Piezas por día</h3>${bars(i.before.qty, i.during.qty, one)}</div><div><h3>Venta del producto por día</h3>${bars(i.before.amount, i.during.amount, money)}</div><div><h3>Venta total del día</h3>${bars(i.before.total, i.during.total, money)}</div></div><p class="note">${i.during.days} día${i.during.days > 1 ? 's' : ''} con promo contra ${i.before.days} sin promo.${i.during.days < 3 ? ' Son pocos días; espera más antes de decidir.' : ''}</p>` : ''}</article>`; }).join('') || '<p class="empty">Aún no hay promociones. Crea la primera aquí abajo.</p>'}
+    ${i.during.days && i.before.days ? `<div class="cmp"><div><h3>Piezas por día</h3>${bars(i.before.qty, i.during.qty, one)}</div><div>${i.before.profit === null ? `<h3>Venta del producto por día</h3>${bars(i.before.amount, i.during.amount, money)}` : `<h3>Ganancia del producto por día</h3>${bars(Math.max(0, i.before.profit), Math.max(0, i.during.profit), money)}`}</div><div><h3>Venta total del día</h3>${bars(i.before.total, i.during.total, money)}</div></div><p class="note">${i.during.days} día${i.during.days > 1 ? 's' : ''} con promo contra ${i.before.days} sin promo.${i.during.days < 3 ? ' Son pocos días; espera más antes de decidir.' : ''}</p>` : ''}</article>`; }).join('') || '<p class="empty">Aún no hay promociones. Crea la primera aquí abajo.</p>'}
   <h2>Nueva promoción</h2>
   <form class="box" id="pf"><label>Nombre<input id="pn" maxlength="40" placeholder="Martes de pastor" required></label>
     <label>Producto<select id="pp">${Object.entries(MENU).map(([c, l]) => `<optgroup label="${c}">${l.map(([n, p]) => `<option value="${n}">${n}, ${money(p)}</option>`).join('')}</optgroup>`).join('')}</select></label>
     <label>Precio de promoción<input id="pc" type="number" inputmode="numeric" min="1" step="1" required></label>
     <label>Empieza<input id="ps" type="date" value="${now.day}" required></label><label>Termina<input id="pe" type="date" value="${addDays(now.day, 27)}" required></label>
     <fieldset class="dw"><legend>Días</legend>${DOW.map(([d, n]) => `<label><input type="checkbox" value="${d}" aria-label="${n}"><span>${n}</span></label>`).join('')}</fieldset>
-    <p class="err" role="alert"></p><button class="go">Guardar promoción</button></form>`;
+    <p class="note" id="ph" role="status"></p><p class="err" role="alert"></p><button class="go">Guardar promoción</button></form>`;
 }
 
-/* Usuarios */
-function drawUsers(list) {
-  $('own').innerHTML = `<h1>Quién puede entrar</h1><p class="note">El equipo ve Tomar pedido y Parrilla. El dueño ve todo.</p><div style="margin-top:16px">
+/* Ajustes */
+function drawSettings({ users: list, costs, goal }) {
+  $('own').innerHTML = `<h1>Ajustes</h1>
+  <h2>Meta de la semana</h2><form class="box" id="gf"><label>Pesos por semana<input id="goal" inputmode="numeric" maxlength="9" value="${goal.toLocaleString('es-MX')}" required></label><p class="err" role="alert"></p><button class="go">Guardar meta</button></form>
+  <h2>Cuánto cuesta preparar cada producto</h2><p class="note">Suma carne, tortilla, verdura y empaque. Deja vacío lo que no sepas.</p>
+  <form id="kf">${Object.entries(MENU).map(([c, l]) => `<details ${c === 'Tacos' ? 'open' : ''}><summary>${c} (${l.filter(([n]) => costs[n] != null).length} de ${l.length})</summary><div class="kost">${l.map(([n, p]) => `<label><span>${n}<small>Se vende en ${money(p)}</small></span><input data-k="${n}" inputmode="decimal" maxlength="8" value="${costs[n] ?? ''}"></label>`).join('')}</div></details>`).join('')}<p class="err" role="alert"></p><button class="go">Guardar costos</button></form>
+  <h2>Quién puede entrar</h2><p class="note">El equipo ve Tomar pedido y Parrilla. El dueño ve todo.</p><div style="margin-top:16px">
   ${list.map(u => `<div class="usr ${u.active ? '' : 'off'}"><div><b>${esc(u.name)}</b><small>${esc(u.username)} · ${u.role === 'dueno' ? 'Dueño' : 'Equipo'}${u.active ? '' : ' · Sin acceso'}</small></div><button type="button" class="ghost" data-pw="${u.id}" data-name="${esc(u.name)}">Cambiar contraseña</button>${u.me ? '' : `<button type="button" class="ghost" data-off="${u.id}" data-on="${u.active ? 0 : 1}">${u.active ? 'Quitar acceso' : 'Dar acceso'}</button>`}</div>`).join('')}</div>
   <form class="box" id="pwf" hidden><label><span id="pwn"></span><input id="pw" type="password" minlength="10" maxlength="100" autocomplete="new-password" required></label><p class="err" role="alert"></p><button class="go">Guardar contraseña</button></form>
   <h2>Nuevo usuario</h2>
@@ -241,6 +283,6 @@ let tick = 0;
 setInterval(async () => {
   if (!me || document.hidden || sending) return;
   await load(); if (!me) return; drawTickets();
-  if (++tick % 12 === 0 && view === 'dueno' && sub === 'ventas' && document.activeElement?.id !== 'goal') drawOwner();
+  if (++tick % 12 === 0 && view === 'dueno' && sub === 'ventas') drawOwner();
 }, 5000);
 if (!DEMO) start().catch(() => {});

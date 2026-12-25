@@ -1,4 +1,4 @@
-import { PRICE, NOTE_MAX, isDay, addDays, period, previous, priceOn, report, impact } from '../public/core.js';
+import { PRICE, PAY, NOTE_MAX, isDay, addDays, period, previous, priceOn, report, impact } from '../public/core.js';
 
 const HOURS = 12, TRIES = 5, LOCK_MIN = 15, ITER = 100000; // 100,000 es el máximo que permite Cloudflare Workers
 const json = (data, status = 200, extra = {}) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...extra } });
@@ -18,6 +18,7 @@ export function clock(ms = Date.now()) {
 }
 const cookie = (v, age) => `__Host-xuxos=${v}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${age}`;
 const text = (v, max, msg) => { need(typeof v === 'string' && v.trim() && v.trim().length <= max, msg); return v.trim(); };
+const amount = (v, max, msg) => { need(typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max, msg); return Math.round(v * 100) / 100; };
 const goodPass = p => need(typeof p === 'string' && p.length >= 10 && p.length <= 100, 'La contraseña debe tener al menos 10 caracteres.');
 const goodUser = u => { u = text(u, 30, 'Escribe un usuario.').toLowerCase(); need(/^[a-z0-9._-]{3,30}$/.test(u), 'El usuario lleva de 3 a 30 letras sin acento, números, punto o guion.'); return u; };
 
@@ -63,6 +64,17 @@ async function api(req, db, env, url) {
   if (m === 'PUT' && path === 'goal') {
     need(Number.isInteger(body.goal) && body.goal >= 100 && body.goal <= 9999999, 'Escribe una meta válida.');
     await db.prepare("INSERT INTO settings (key, value) VALUES ('goal', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1").bind(String(body.goal)).run(); return json({ ok: 1 });
+  }
+  if (path === 'cash' && m === 'GET') return getCash(db, url, now);
+  if (path === 'cash' && m === 'PUT') {
+    need(isDay(body.day) && body.day <= now.day && body.day >= addDays(now.day, -7), 'Solo se puede hacer el corte de los últimos 7 días.');
+    const v = ['opening', 'spent', 'counted'].map(k => amount(body[k], 9999999, 'Revisa las cantidades.')), note = typeof body.note === 'string' ? body.note.trim().slice(0, 120) : '';
+    await db.prepare('INSERT INTO cash (day, opening, spent, counted, note, closed_at, closed_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(day) DO UPDATE SET opening = ?2, spent = ?3, counted = ?4, note = ?5, closed_at = ?6, closed_by = ?7').bind(body.day, ...v, note, now.ms, me.id).run(); return json({ ok: 1 });
+  }
+  if (path === 'costs' && m === 'GET') return json({ costs: await getCosts(db), goal: await getGoal(db) });
+  if (path === 'costs' && m === 'PUT') {
+    const list = Object.entries(body.costs || {}); need(list.length && list.length <= 60 && list.every(([n]) => Object.hasOwn(PRICE, n)), 'Producto no válido.');
+    await db.batch(list.map(([n, c]) => c === null ? db.prepare('DELETE FROM costs WHERE product = ?').bind(n) : db.prepare('INSERT INTO costs (product, cost) VALUES (?1, ?2) ON CONFLICT(product) DO UPDATE SET cost = ?2').bind(n, amount(c, 9999, `Revisa el costo de ${n}.`)))); return json({ ok: 1 });
   }
   if (path === 'promos' && m === 'GET') return listPromos(db, now);
   if (path === 'promos' && m === 'POST') {
@@ -171,10 +183,11 @@ async function changeOrder(db, id, body, me, now) {
     const done = JSON.parse(o.results[0]?.done || '[]');
     need(i.results.every(x => done.includes(x.id)), 'Primero revisa y palomea lo marcado en rojo.', 409);
   }
-  const marks = from.map(() => '?').join(','), paid = to === 'cobrado', closed = paid || to === 'cancelado';
+  const marks = from.map(() => '?').join(','), paid = to === 'cobrado'; need(!paid || Object.hasOwn(PAY, body.pay), 'Elige cómo pagó.');
+  const closed = paid || to === 'cancelado';
   // Un cobro o una cancelación solo se deshace el mismo día.
-  const r = await db.prepare(`UPDATE orders SET status = ?, closed_day = ?, closed_hour = ?, closed_by = ? WHERE id = ? AND status IN (${marks}) AND (closed_day IS NULL OR closed_day = ?)`)
-    .bind(to, closed ? now.day : null, closed ? Math.floor(now.hour) : null, closed ? me.id : null, id, ...from, now.day).run();
+  const r = await db.prepare(`UPDATE orders SET status = ?, closed_day = ?, closed_hour = ?, closed_by = ?, pay = ? WHERE id = ? AND status IN (${marks}) AND (closed_day IS NULL OR closed_day = ?)`)
+    .bind(to, closed ? now.day : null, closed ? Math.floor(now.hour) : null, closed ? me.id : null, paid ? body.pay : null, id, ...from, now.day).run();
   need(r.meta.changes, 'Ese pedido ya cambió en otro dispositivo.', 409);
   return json({ ok: 1 });
 }
@@ -182,23 +195,36 @@ async function changeOrder(db, id, body, me, now) {
 const SALES = "FROM orders o WHERE o.status = 'cobrado' AND o.closed_day BETWEEN ?1 AND ?2";
 const dayRows = (db, a, b) => db.prepare(`SELECT closed_day day, SUM(total) total, COUNT(*) orders ${SALES} GROUP BY closed_day`).bind(a, b);
 const itemRows = (db, a, b) => db.prepare(`SELECT o.closed_day day, i.name, SUM(i.qty) qty, SUM(i.qty * i.price) amount FROM orders o JOIN items i ON i.order_id = o.id WHERE o.status = 'cobrado' AND o.closed_day BETWEEN ?1 AND ?2 GROUP BY o.closed_day, i.name`).bind(a, b);
+const getCosts = async db => Object.fromEntries((await db.prepare('SELECT product, cost FROM costs').all()).results.map(r => [r.product, r.cost]));
+const getGoal = async db => +((await db.prepare("SELECT value FROM settings WHERE key = 'goal'").first())?.value || 10000);
+// Debe haber = con lo que se abrió + ventas en efectivo - lo que salió de la caja.
+async function getCash(db, url, now) {
+  const day = url.searchParams.get('day') || now.day; need(isDay(day) && day <= now.day, 'Fecha no válida.');
+  const [pay, close, last, history] = await db.batch([
+    db.prepare("SELECT pay, SUM(total) total, COUNT(*) orders FROM orders WHERE status = 'cobrado' AND closed_day = ? GROUP BY pay").bind(day),
+    db.prepare('SELECT opening, spent, counted, note, closed_at FROM cash WHERE day = ?').bind(day),
+    db.prepare('SELECT opening FROM cash WHERE day < ? ORDER BY day DESC LIMIT 1').bind(day),
+    db.prepare("SELECT c.day, c.counted - (c.opening - c.spent + COALESCE((SELECT SUM(total) FROM orders WHERE status = 'cobrado' AND closed_day = c.day AND pay = 'efectivo'), 0)) diff FROM cash c ORDER BY c.day DESC LIMIT 7")
+  ]);
+  return json({ day, sales: Object.fromEntries(pay.results.map(r => [r.pay || 'otro', r.total])), close: close.results[0] || null, opening: last.results[0]?.opening ?? 0, history: history.results });
+}
 async function getReport(db, url, now) {
   const range = url.searchParams.get('range'), date = url.searchParams.get('date') || now.day;
   need(['dia', 'semana', 'mes'].includes(range) && isDay(date), 'Fecha no válida.');
   const [a, b] = period(range, date), [pa] = previous(range, a);
-  const [days, items, hours, goal, gone] = await db.batch([
+  const costs = await getCosts(db), g = await getGoal(db);
+  const [days, items, hours, gone] = await db.batch([
     dayRows(db, pa, b), itemRows(db, pa, b),
     db.prepare(`SELECT closed_day day, closed_hour hour, SUM(total) total ${SALES} GROUP BY closed_day, closed_hour`).bind(a, range === 'dia' ? b : a),
-    db.prepare("SELECT value FROM settings WHERE key = 'goal'"),
     db.prepare("SELECT COUNT(*) n, COALESCE(SUM(total), 0) total FROM orders WHERE status = 'cancelado' AND closed_day BETWEEN ? AND ?").bind(a, b)
   ]);
-  const g = +(goal.results[0]?.value || 10000);
-  return json({ ...report({ range, date, now, goal: g, days: days.results, items: items.results, hours: hours.results }), goal: g, date, cancelled: gone.results[0] });
+  return json({ ...report({ range, date, now, goal: g, days: days.results, items: items.results, hours: hours.results, costs }), goal: g, date, cancelled: gone.results[0] });
 }
 async function listPromos(db, now) {
   const promos = (await db.prepare('SELECT * FROM promos ORDER BY start DESC, id DESC LIMIT 12').all()).results.map(parsePromo);
-  if (!promos.length) return json({ promos: [] });
+  if (!promos.length) return json({ promos: [], costs: await getCosts(db) });
   const a = addDays(promos.reduce((x, p) => p.start < x ? p.start : x, now.day), -28);
+  const costs = await getCosts(db);
   const [d, i] = await db.batch([dayRows(db, a, now.day), itemRows(db, a, now.day)]);
-  return json({ promos: promos.map(p => ({ ...p, impact: impact(p, { days: d.results, items: i.results }, now.day) })) });
+  return json({ promos: promos.map(p => ({ ...p, impact: impact(p, { days: d.results, items: i.results, costs }, now.day) })), costs });
 }

@@ -9,6 +9,7 @@ export const MENU = {
 };
 // Lo que se puede quitar con un toque. Falta que XUXO'S confirme sus ingredientes; lo demás se escribe.
 export const WITHOUT = { Tacos: ['cebolla', 'cilantro', 'jitomate', 'salsa'], Hamburguesa: ['cebolla', 'jitomate', 'lechuga', 'queso', 'aderezo'], 'Por kilo': ['cebolla', 'cilantro', 'salsa'] };
+export const PAY = { efectivo: 'Efectivo', tarjeta: 'Tarjeta', transferencia: 'Transferencia' };
 export const NOTE_MAX = 80;
 export const CATEGORY = Object.fromEntries(Object.entries(MENU).flatMap(([c, l]) => l.map(i => [i[0], c])));
 export const PRICE = Object.fromEntries(Object.values(MENU).flat().map(i => [i[0], i[1]]));
@@ -46,8 +47,11 @@ export function priceOn(name, promos, d) {
 const total = (rows, f) => rows.reduce((s, r) => s + r[f], 0);
 const between = (rows, a, b) => rows.filter(r => r.day >= a && r.day <= b);
 
+// La ganancia usa el costo capturado hoy. null: falta el costo.
+const gain = (r, cost) => cost == null ? null : r.amount - r.qty * cost;
+
 /* days: [{day,total,orders}]  items: [{day,name,qty,amount}]  hours: [{day,hour,total}]  now: {day,hour} */
-export function report({ range, date, now, goal, days, items, hours }) {
+export function report({ range, date, now, goal, days, items, hours, costs = {} }) {
   const [a, b] = period(range, date), daily = goal / OPEN_DAYS;
   const opens = span(a, b).filter(isOpen), target = Math.round(daily * opens.length);
   const live = now.day >= a && now.day <= b, part = Math.min(1, Math.max(0, (now.hour - OPEN) / (CLOSE - OPEN)));
@@ -68,7 +72,9 @@ export function report({ range, date, now, goal, days, items, hours }) {
   const sums = {};
   for (const r of between(items, a, b)) { const t = sums[r.name] ??= { name: r.name, qty: 0, amount: 0, was: 0, wasAmount: 0 }; t.qty += r.qty; t.amount += r.amount; }
   for (const r of between(items, pa, pb)) if (sums[r.name]) { sums[r.name].was += r.qty; sums[r.name].wasAmount += r.amount; }
-  return { range, from: a, to: b, live, title: title(range, a, b), sold, target, pace, orders, before, bars, top: Object.values(sums) };
+  const top = Object.values(sums).map(t => ({ ...t, cost: costs[t.name] ?? null, profit: gain(t, costs[t.name]), wasProfit: gain({ amount: t.wasAmount, qty: t.was }, costs[t.name]) }));
+  const profit = total(top.filter(t => t.profit !== null), 'profit'), missing = top.filter(t => t.profit === null).map(t => t.name);
+  return { profit, missing, range, from: a, to: b, live, title: title(range, a, b), sold, target, pace, orders, before, bars, top };
 }
 function weeks(a, b) { const o = []; for (let x = a; x <= b;) { const y = period('semana', x)[1]; o.push([x, y < b ? y : b]); x = addDays(y, 1); } return o.filter(([x, y]) => span(x, y).some(isOpen)); }
 function title(range, a, b) {
@@ -78,12 +84,13 @@ function title(range, a, b) {
 }
 
 // Promoción contra los mismos días de la semana de las 4 semanas anteriores. Solo días completos y con venta.
-export function impact(p, { days, items }, today) {
+export function impact(p, { days, items, costs = {} }, today) {
   const sold = Object.fromEntries(days.map(d => [d.day, d.total]));
   const on = span(p.start, p.end < today ? p.end : addDays(today, -1)).filter(d => p.dows.includes(dow(d)) && sold[d] > 0);
   const off = span(addDays(p.start, -28), addDays(p.start, -1)).filter(d => p.dows.includes(dow(d)) && sold[d] > 0);
   const avg = (list, f) => list.length ? list.reduce((s, d) => s + f(d), 0) / list.length : 0;
   const it = {}; for (const r of items) if (r.name === p.product) it[r.day] = r;
   const side = l => ({ days: l.length, qty: avg(l, d => it[d]?.qty || 0), amount: avg(l, d => it[d]?.amount || 0), total: avg(l, d => sold[d]) });
-  return { before: side(off), during: side(on) };
+  const full = l => { const x = side(l); return { ...x, profit: gain(x, costs[p.product]) }; };
+  return { before: full(off), during: full(on) };
 }

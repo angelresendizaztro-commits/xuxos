@@ -9,12 +9,18 @@ Pedidos, parrilla y ventas de XUXO'S. Es un sistema aparte de la página públic
 
 **Si cambia un precio, hay que cambiarlo en `public/core.js` y en `../js/pagina.js`.**
 
+## Cuentas
+
+- Debe haber en caja = con lo que se abrió + ventas en efectivo - lo que salió de la caja.
+- Ganancia = venta - costo de preparar. Usa el costo capturado hoy, también para fechas pasadas, y no resta renta, sueldos ni gastos.
+- Una base anterior al corte de caja se actualiza con `migracion-caja.sql`.
+
 ## Accesos
 
 | Tipo | Ve |
 |---|---|
 | Equipo | Tomar pedido y Parrilla |
-| Dueño | Todo: ventas, promociones y usuarios |
+| Dueño | Todo: ventas, corte de caja, promociones y ajustes (meta, costos y usuarios) |
 
 El servidor revisa el permiso en cada solicitud. La sesión dura 12 horas.
 

@@ -28,6 +28,11 @@ for (const day of span('2026-10-01', TODAY)) {
   }
 }
 let tickets = [], cancelled = [];
+const HOW = ['efectivo', 'tarjeta', 'efectivo', 'efectivo', 'transferencia', 'efectivo', 'tarjeta', 'efectivo'];
+sales.forEach((s, i) => { s.pay = HOW[i % 8]; });
+const costs = { 'Jalapeño XuxoSpecial': 31, Tocineta: 22, Arrachera: 27, Asada: 19, Bistec: 18, Pastor: 14, 'Hamburguesa de tocineta': 68, 'Hamburguesa de arrachera': 74, 'Mejora a quesadilla': 6, 'Pastor ½ kg': 98, 'Arrachera ½ kg': 150, 'Cebollitas o nopales': 14, Refresco: 16, Limonada: 11 };
+const cashOf = day => sales.filter(s => s.day === day && s.pay === 'efectivo').reduce((x, s) => x + s.total, 0);
+const cash = Object.fromEntries([['2026-12-17', 0], ['2026-12-16', -50], ['2026-12-15', 0], ['2026-12-13', 12], ['2026-12-12', 0], ['2026-12-11', 0]].map(([d, diff]) => [d, { opening: 500, spent: 120, counted: 380 + cashOf(d) + diff, note: '', closed_at: 1 }]));
 let line = 1;
 const push = (who, source, items, mins) => { const list = items.map(i => ({ note: '', ...i, id: line++ })); tickets.push({ id: next++, who, source, due_at: now().ms + mins * 6e4, status: 'pendiente', done: [], items: list, total: totalOf(list.map(i => [i.name, i.qty]), TODAY) }); return next - 1; };
 next = 115;
@@ -55,7 +60,7 @@ export async function call(method, path, b) {
   if (key === 'PATCH orders') {
     if (b.done) { t.done = b.done; return {}; }
     if (b.status === 'listo' && t.items.some(i => i.note && !t.done.includes(i.id))) throw Object.assign(new Error('Primero revisa y palomea lo marcado en rojo.'), { status: 409 });
-    if (b.status === 'cobrado') { t.sale = { day: TODAY, hour: Math.floor(now().hour), total: t.total, items: t.items.map(i => [i.name, i.qty, priceOn(i.name, promos, TODAY)]) }; t.sale.t = t; sales.push(t.sale); tickets = tickets.filter(x => x !== t); }
+    if (b.status === 'cobrado') { t.sale = { day: TODAY, hour: Math.floor(now().hour), total: t.total, items: t.items.map(i => [i.name, i.qty, priceOn(i.name, promos, TODAY)]) }; t.sale.pay = b.pay; t.sale.t = t; sales.push(t.sale); tickets = tickets.filter(x => x !== t); }
     else if (b.status === 'regresar') { const i = sales.findIndex(s => s.t?.id === id); tickets.push(sales[i].t); sales.splice(i, 1); }
     else if (b.status === 'cancelado') { cancelled.push(t); tickets = tickets.filter(x => x !== t); }
     else if (t) t.status = b.status;
@@ -63,11 +68,15 @@ export async function call(method, path, b) {
     return {};
   }
   if (me.role !== 'dueno') throw Object.assign(new Error('Esta parte es solo para el dueño.'), { status: 403 });
-  if (key === 'GET report') { const q = new URLSearchParams(qs), range = q.get('range'), date = q.get('date') || TODAY, [x, y] = period(range, date), c = x <= TODAY && y >= TODAY ? cancelled : []; return { ...report({ range, date, now: now(), goal, ...rows() }), goal, date, cancelled: { n: c.length, total: c.reduce((s, k) => s + k.total, 0) } }; }
+  if (key === 'GET report') { const q = new URLSearchParams(qs), range = q.get('range'), date = q.get('date') || TODAY, [x, y] = period(range, date), c = x <= TODAY && y >= TODAY ? cancelled : []; return { ...report({ range, date, now: now(), goal, ...rows(), costs }), goal, date, cancelled: { n: c.length, total: c.reduce((s, k) => s + k.total, 0) } }; }
   if (key === 'PUT goal') { goal = b.goal; return {}; }
-  if (key === 'GET promos') return { promos: promos.map(p => ({ ...p, impact: impact(p, rows(), TODAY) })) };
+  if (key === 'GET promos') return { promos: promos.map(p => ({ ...p, impact: impact(p, { ...rows(), costs }, TODAY) })), costs };
   if (key === 'POST promos') { if (!b.name.trim()) no('Ponle nombre a la promoción.'); if (!(b.price > 0 && b.price < PRICE[b.product])) no('El precio de promoción debe ser menor al normal.'); if (!b.dows.length) no('Elige al menos un día.'); if (!b.start || !b.end || b.start > b.end) no('Revisa las fechas.'); promos.unshift({ ...b, id: Date.now() }); return {}; }
   if (key === 'PATCH promos') { const p = promos.find(x => x.id === id), e = addDays(TODAY, -1); if (p.end > e) p.end = e; return {}; }
+  if (key === 'GET cash') { const day = new URLSearchParams(qs).get('day') || TODAY, by = {}; for (const s of sales) if (s.day === day) by[s.pay] = (by[s.pay] || 0) + s.total; return { day, sales: by, close: cash[day] || null, opening: 500, history: Object.keys(cash).sort().reverse().slice(0, 7).map(d => ({ day: d, diff: cash[d].counted - cash[d].opening + cash[d].spent - cashOf(d) })) }; }
+  if (key === 'PUT cash') { cash[b.day] = { ...b, closed_at: 1 }; return {}; }
+  if (key === 'GET costs') return { costs: { ...costs }, goal };
+  if (key === 'PUT costs') { for (const [n, c] of Object.entries(b.costs)) if (c === null) delete costs[n]; else costs[n] = c; return {}; }
   if (key === 'GET users') return { users: users.map(u => ({ ...u, me: u.id === 1 })) };
   if (key === 'POST users') { users.push({ id: Date.now(), username: b.username, name: b.name, role: b.role, active: 1 }); return {}; }
   if (key === 'PATCH users') { if ('active' in b) users.find(u => u.id === id).active = b.active ? 1 : 0; return {}; }
