@@ -15,15 +15,18 @@ export const CATEGORY = Object.fromEntries(Object.entries(MENU).flatMap(([c, l])
 export const PRICE = Object.fromEntries(Object.values(MENU).flat().map(i => [i[0], i[1]]));
 export const OPEN = 15, CLOSE = 22, OPEN_DAYS = 6; // martes a domingo, 3 a 10 PM
 
+export const DAYS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 const D = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 const M = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 const utc = d => new Date(d + 'T00:00:00Z');
-export const isDay = d => /^\d{4}-\d\d-\d\d$/.test(d) && !isNaN(utc(d)) && utc(d).toISOString().slice(0, 10) === d;
+export const isDay = d => typeof d === 'string' && /^\d{4}-\d\d-\d\d$/.test(d) && !isNaN(utc(d)) && utc(d).toISOString().slice(0, 10) === d;
 export const addDays = (d, n) => new Date(+utc(d) + n * 864e5).toISOString().slice(0, 10);
 export const dow = d => utc(d).getUTCDay();
 export const isOpen = d => dow(d) !== 1;
 export const span = (a, b) => { const o = []; for (let d = a; d <= b; d = addDays(d, 1)) o.push(d); return o; };
 export const shortDay = d => `${+d.slice(8)} de ${M[+d.slice(5, 7) - 1]}`;
+export const daysIn = (a, b) => Math.round((utc(b) - utc(a)) / 864e5) + 1;
+export const rangeText = (a, b) => a === b ? `${DAYS[dow(a)]} ${shortDay(a)} de ${a.slice(0, 4)}` : a.slice(0, 7) === b.slice(0, 7) ? `Del ${+a.slice(8)} al ${shortDay(b)} de ${b.slice(0, 4)}` : `Del ${shortDay(a)}${a.slice(0, 4) === b.slice(0, 4) ? '' : ' de ' + a.slice(0, 4)} al ${shortDay(b)} de ${b.slice(0, 4)}`;
 const lastOfMonth = d => { const x = utc(d); return new Date(Date.UTC(x.getUTCFullYear(), x.getUTCMonth() + 1, 0)).toISOString().slice(0, 10); };
 
 export function period(range, date) {
@@ -37,6 +40,8 @@ export function previous(range, a) {
   return range === 'mes' ? period('mes', addDays(a, -1)) : [addDays(a, -7), range === 'dia' ? addDays(a, -7) : addDays(a, -1)];
 }
 export const move = (range, date, n) => range === 'dia' ? addDays(date, n) : range === 'semana' ? addDays(date, 7 * n) : n < 0 ? addDays(period('mes', date)[0], -1) : addDays(period('mes', date)[1], 1);
+// Un corte de varios días se compara con las mismas fechas recorridas en semanas completas, para que caigan en los mismos días.
+export const before = (a, b) => { const n = Math.ceil(daysIn(a, b) / 7) * 7; return [addDays(a, -n), addDays(b, -n)]; };
 
 export const promoOn = (p, d) => d >= p.start && d <= p.end && p.dows.includes(dow(d));
 export function priceOn(name, promos, d) {
@@ -44,11 +49,11 @@ export function priceOn(name, promos, d) {
   return Math.min(PRICE[name], ...hit);
 }
 
-const total = (rows, f) => rows.reduce((s, r) => s + r[f], 0);
+export const total = (rows, f) => rows.reduce((s, r) => s + r[f], 0);
 const between = (rows, a, b) => rows.filter(r => r.day >= a && r.day <= b);
 
 // La ganancia usa el costo capturado hoy. null: falta el costo.
-const gain = (r, cost) => cost == null ? null : r.amount - r.qty * cost;
+export const gain = (r, cost) => cost == null ? null : r.amount - r.qty * cost;
 
 /* days: [{day,total,orders}]  items: [{day,name,qty,amount}]  hours: [{day,hour,total}]  now: {day,hour} */
 export function report({ range, date, now, goal, days, items, hours, costs = {} }) {
@@ -60,7 +65,7 @@ export function report({ range, date, now, goal, days, items, hours, costs = {} 
 
   let [pa, pb] = previous(range, a);
   if (live && range !== 'dia') { const cut = addDays(pa, span(a, now.day).length - 1); if (cut < pb) pb = cut; }
-  const before = total(between(days, pa, pb), 'total');
+  const was = total(between(days, pa, pb), 'total');
 
   const of = (from, to) => total(between(days, from, to), 'total');
   const bars = range === 'dia'
@@ -74,11 +79,11 @@ export function report({ range, date, now, goal, days, items, hours, costs = {} 
   for (const r of between(items, pa, pb)) if (sums[r.name]) { sums[r.name].was += r.qty; sums[r.name].wasAmount += r.amount; }
   const top = Object.values(sums).map(t => ({ ...t, cost: costs[t.name] ?? null, profit: gain(t, costs[t.name]), wasProfit: gain({ amount: t.wasAmount, qty: t.was }, costs[t.name]) }));
   const profit = total(top.filter(t => t.profit !== null), 'profit'), missing = top.filter(t => t.profit === null).map(t => t.name);
-  return { profit, missing, range, from: a, to: b, live, title: title(range, a, b), sold, target, pace, orders, before, bars, top };
+  return { profit, missing, range, from: a, to: b, live, title: title(range, a, b), sold, target, pace, orders, before: was, bars, top };
 }
-function weeks(a, b) { const o = []; for (let x = a; x <= b;) { const y = period('semana', x)[1]; o.push([x, y < b ? y : b]); x = addDays(y, 1); } return o.filter(([x, y]) => span(x, y).some(isOpen)); }
+export function weeks(a, b) { const o = []; for (let x = a; x <= b;) { const y = period('semana', x)[1]; o.push([x, y < b ? y : b]); x = addDays(y, 1); } return o.filter(([x, y]) => span(x, y).some(isOpen)); }
 function title(range, a, b) {
-  if (range === 'dia') return `${['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'][dow(a)]} ${shortDay(a)}`;
+  if (range === 'dia') return `${DAYS[dow(a)]} ${shortDay(a)}`;
   if (range === 'mes') return `${M[+a.slice(5, 7) - 1]} de ${a.slice(0, 4)}`;
   return a.slice(0, 7) === b.slice(0, 7) ? `${+a.slice(8)} al ${shortDay(b)}` : `${shortDay(a)} al ${shortDay(b)}`;
 }

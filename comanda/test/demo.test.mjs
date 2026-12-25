@@ -17,6 +17,14 @@ const [past, lim] = ['Pastor', 'Limonada'].map(n => pr.find(p => p.product === n
 console.log('Semana pasada', w.sold, 'ganancia', w.profit, '| Pastor', past, '| Limonada', lim);
 assert.ok(past.during.days >= 3 && past.before.days >= 3 && past.during.qty > past.before.qty);
 const c = await ow('GET', 'cash?day=' + back(1)); console.log('Cortes', c.history.map(h => h.day + ' ' + h.diff).join(', ')); assert.equal(c.history.length, 7); assert.ok(c.history.every(h => [0, 12, -50].includes(h.diff)));
+// Excel de los 85 días: el detalle, los días y los productos suman lo mismo
+const q = `from=${back(84)}&to=${today}`, e = await ow('GET', 'export?' + q), rows = []; let after = 0, pages = 0;
+do { const p = await ow('GET', `rows?${q}&after=${after}`); rows.push(...p.orders); after = p.next; pages++; } while (after);
+const add = (l, f) => l.reduce((s, x) => s + f(x), 0), paid = rows.filter(o => o.status === 'cobrado'), sum = add(e.days, d => d.total);
+assert.ok(pages > 1); assert.equal(new Set(rows.map(o => o.id)).size, rows.length); assert.equal(rows.length - paid.length, e.cancelled.n); assert.equal(e.demo, true);
+assert.equal(sum, add(paid, o => o.total)); assert.equal(sum, add(paid, o => add(o.items, i => i[2] * i[3]))); assert.equal(sum, add(e.items, i => i.amount)); assert.equal(sum, add(e.days, d => d.efectivo + d.tarjeta + d.transferencia));
+if (process.env.GUARDAR) (await import('node:fs')).writeFileSync(process.env.GUARDAR, JSON.stringify({ e, rows }));
+console.log('Excel', rows.length, 'pedidos,', sum);
 // Borrar: solo el dueño, con confirmación; quedan usuarios y costos corregidos
 await eq('POST', 'orders', { ref: crypto.randomUUID(), who: '9', source: 'Mesa', mins: 5, items: [{ name: 'Asada', qty: 1, note: '' }] }, 201);
 await ow('PUT', 'costs', { costs: { Asada: 20.5 } }); assert.equal((await ow('GET', 'costs')).demo.own, 1);

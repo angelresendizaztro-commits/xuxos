@@ -14,7 +14,7 @@ await is(ow('POST', 'users', { username: 'cocina', name: 'Cocina', role: 'equipo
 await is(ow('POST', 'users', { username: 'cocina', name: 'Cocina', role: 'equipo', pass: P }), 409);
 await is(eq('POST', 'login', { username: 'cocina', pass: P }), 200);
 // El equipo no entra a nada del dueño
-for (const [m, p, b] of [['GET', 'report?range=semana'], ['PUT', 'goal', { goal: 1000 }], ['GET', 'cash'], ['PUT', 'cash', {}], ['GET', 'costs'], ['PUT', 'costs', {}], ['GET', 'promos'], ['POST', 'promos', {}], ['PATCH', 'promos/1', {}], ['GET', 'users'], ['POST', 'users', {}], ['PATCH', 'users/1', { active: false }]]) await is(eq(m, p, b), 403);
+for (const [m, p, b] of [['GET', 'report?range=semana'], ['GET', 'export?from=2026-12-01&to=2026-12-02'], ['GET', 'rows?from=2026-12-01&to=2026-12-02'], ['PUT', 'goal', { goal: 1000 }], ['GET', 'cash'], ['PUT', 'cash', {}], ['GET', 'costs'], ['PUT', 'costs', {}], ['GET', 'promos'], ['POST', 'promos', {}], ['PATCH', 'promos/1', {}], ['GET', 'users'], ['POST', 'users', {}], ['PATCH', 'users/1', { active: false }]]) await is(eq(m, p, b), 403);
 // Otro sitio no puede mandar cambios
 await is(ow('PUT', 'goal', { goal: 5000 }, { Origin: 'https://malo.example' }), 403);
 await is(ow('PUT', 'goal', { goal: 6000 }), 200); await is(ow('PUT', 'goal', { goal: -1 }), 400);
@@ -37,6 +37,12 @@ let g = await rep('dia'); assert.equal(g.profit, 73.5); assert.deepEqual(g.missi
 const hoy = st.now.day; assert.deepEqual((await is(ow('GET', 'cash'), 200)).sales, { efectivo: 152 });
 await is(ow('PUT', 'cash', { day: hoy, opening: 500, spent: 100, counted: 540.5 }), 200); await is(ow('PUT', 'cash', { day: hoy, opening: 500, spent: 100 }), 400); await is(ow('PUT', 'cash', { day: '2020-01-01', opening: 0, spent: 0, counted: 0 }), 400); await is(ow('PUT', 'cash', { day: '2999-01-01', opening: 0, spent: 0, counted: 0 }), 400);
 g = await is(ow('GET', 'cash'), 200); assert.equal(g.close.counted, 540.5); assert.equal(g.history[0].diff, -11.5);
+// Excel: el corte de hoy trae lo mismo que la pantalla
+const X = `from=${hoy}&to=${hoy}`, x = await is(ow('GET', 'export?' + X), 200), y = await is(ow('GET', 'rows?' + X), 200);
+assert.equal(x.days[0].total, 152); assert.equal(x.days[0].efectivo, 152); assert.equal(x.cash[0].counted, 540.5); assert.equal(x.cash[0].sales, 152); assert.equal(x.by, 'Jefe'); assert.equal(x.demo, false);
+assert.equal(y.next, 0); assert.equal(y.orders.length, 1); assert.deepEqual(y.orders[0].items[1], ['Pastor', 'Sin cebolla', 1, 39]);
+for (const q of ['', 'from=2026-12-02&to=2026-12-01', 'from=2026-13-01&to=2026-12-01', 'from=2020-01-01&to=' + hoy, 'from=' + hoy + '&to=2999-01-01']) for (const e of ['export?', 'rows?']) await is(ow('GET', e + q), 400);
+await is(ow('GET', 'rows?' + X + '&after=x'), 400);
 await is(eq('PATCH', `orders/${id}`, { status: 'regresar' }), 200); assert.deepEqual((await is(ow('GET', 'cash'), 200)).sales, {}); assert.equal((await rep('dia')).sold, 0);
 await is(eq('PATCH', `orders/${id}`, { status: 'cancelado' }), 200); assert.equal((await rep('dia')).cancelled.total, 152);
 // Promoción: baja el precio de pedidos nuevos

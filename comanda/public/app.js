@@ -1,4 +1,4 @@
-import { MENU, PRICE, WITHOUT, CATEGORY, NOTE_MAX, PAY, priceOn, move, period, shortDay, addDays } from './core.js';
+import { MENU, PRICE, WITHOUT, CATEGORY, NOTE_MAX, PAY, priceOn, move, period, shortDay, addDays, daysIn, rangeText } from './core.js';
 import { call, DEMO } from './api.js';
 
 const $ = id => document.getElementById(id);
@@ -12,7 +12,7 @@ const seg = (list, on, attr) => list.map(([v, t]) => `<button type="button" data
 
 let me = null, now = null, skew = 0, promos = [], tickets = [], view = 'pedir', sub = 'ventas', known = new Set();
 let cat = 'Tacos', type = 'Mesa', cart = [], edit = null, ref = null, sending = false; // cart: renglones { name, qty, note }
-let range = 'semana', date = null, by = 'qty', rep = null, paying = 0, cashDay = null, box = null, undo = null, timer = 0;
+let range = 'semana', date = null, by = 'qty', rep = null, paying = 0, cutA = null, cutB = null, cutData = null, cashDay = null, box = null, undo = null, timer = 0;
 
 /* Entrar y salir */
 const first = location.hash === '#instalar' && !DEMO;
@@ -32,7 +32,7 @@ async function enter(path, body) {
 }
 $('lf').onsubmit = e => { e.preventDefault(); if (DEMO) return; const b = { username: $('lu').value, pass: $('lp').value }; first ? enter('setup', { ...b, name: $('fn').value, code: $('fc').value }) : enter('login', b); };
 $('exit').onclick = async () => { try { await call('POST', 'logout', {}); } catch (e) { return toast(e.message); } out(); };
-function out() { me = null; $('sample').hidden = true; rep = null; tickets = []; cart = []; edit = null; known.clear(); $('own').innerHTML = ''; $('tickets').innerHTML = ''; $('login').hidden = false; for (const i of ['nav', 'app', 'exit']) $(i).hidden = true; $('when').textContent = ''; $('toast').classList.remove('on'); }
+function out() { me = null; cutA = cutB = cutData = null; $('sample').hidden = true; rep = null; tickets = []; cart = []; edit = null; known.clear(); $('own').innerHTML = ''; $('tickets').innerHTML = ''; $('login').hidden = false; for (const i of ['nav', 'app', 'exit']) $(i).hidden = true; $('when').textContent = ''; $('toast').classList.remove('on'); }
 async function start() {
   await load(); if (!me) return;
   $('login').hidden = true; for (const i of ['nav', 'app', 'exit']) $(i).hidden = false;
@@ -142,13 +142,13 @@ $('tickets').onclick = e => {
 /* Dueño */
 $('sub').onclick = e => { const b = e.target.closest('button'); if (b) { sub = b.dataset.s; drawOwner(); } };
 async function drawOwner() {
-  $('sub').innerHTML = seg([['ventas', 'Ventas'], ['caja', 'Caja'], ['promos', 'Promociones'], ['ajustes', 'Ajustes']], sub, 's');
+  $('sub').innerHTML = seg([['ventas', 'Ventas'], ['excel', 'Excel'], ['caja', 'Caja'], ['promos', 'Promociones'], ['ajustes', 'Ajustes']], sub, 's');
   const s = sub;
   try {
-    const get = { ventas: () => call('GET', `report?range=${range}&date=${date}`), caja: () => call('GET', 'cash?day=' + (cashDay || now.day)), promos: () => call('GET', 'promos'), ajustes: async () => ({ ...await call('GET', 'costs'), ...await call('GET', 'users') }) };
+    const get = { excel: () => { cutA ||= period('mes', now.day)[0]; cutB ||= now.day; return call('GET', `export?from=${cutA}&to=${cutB}`); }, ventas: () => call('GET', `report?range=${range}&date=${date}`), caja: () => call('GET', 'cash?day=' + (cashDay || now.day)), promos: () => call('GET', 'promos'), ajustes: async () => ({ ...await call('GET', 'costs'), ...await call('GET', 'users') }) };
     const data = await get[s]();
     if (s !== sub || !me) return;
-    if (s === 'ventas') { rep = data; drawSales(); } else if (s === 'caja') { box = data; drawCash(); } else if (s === 'promos') drawPromos(data); else drawSettings(data);
+    if (s === 'ventas') { rep = data; drawSales(); } else if (s === 'excel') { cutData = data; await drawCut(); } else if (s === 'caja') { box = data; drawCash(); } else if (s === 'promos') drawPromos(data); else drawSettings(data);
   } catch (e) { fail(e); }
 }
 const TACO = `<path d="M14 52A40 42 0 0 1 95 44L90 56H14Z" fill="#a85f14"/><path d="M5 46Q3 36 12 33 10 22 21 21 22 10 33 12 39 1 49 7 60 0 67 9 79 8 80 19 91 21 89 32 97 37 92 47Z" fill="#3f8f3a"/><path d="M12 44Q16 24 34 20 50 12 66 20 82 25 86 44Z" fill="#6b3014"/><g fill="#c9283c"><circle cx="24" cy="27" r="6"/><circle cx="46" cy="15" r="6.5"/><circle cx="71" cy="21" r="6"/></g><g fill="#fff"><circle cx="35" cy="21" r="3"/><circle cx="59" cy="16" r="3"/><circle cx="80" cy="32" r="3"/></g><path d="M4 56Q8 27 48 27 88 27 92 56 92 60 88 60H8Q4 60 4 56Z" fill="#fff3d6" stroke="#17120a" stroke-width="3"/><g fill="#d99a3d"><circle cx="28" cy="43" r="3"/><circle cx="50" cy="36" r="3.5"/><circle cx="68" cy="48" r="3"/><circle cx="44" cy="51" r="2.5"/></g>`;
@@ -189,6 +189,8 @@ $('own').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.r) { range = b.dataset.r; date = now.day; drawOwner(); }
   else if (b.dataset.m) { date = move(range, date, +b.dataset.m); if (date > now.day) date = now.day; drawOwner(); }
+  else if (b.dataset.cut) { [cutA, cutB] = b.dataset.cut.split('|'); drawOwner(); }
+  else if (b.id === 'xls') download(b);
   else if (b.dataset.cd) { cashDay = addDays(box.day, +b.dataset.cd); drawOwner(); }
   else if (b.dataset.b) { by = b.dataset.b; drawSales(); }
   else if (b.dataset.end) { try { await call('PATCH', 'promos/' + b.dataset.end, {}); toast('La promoción terminó'); await load(); drawOwner(); drawOrder(); } catch (x) { fail(x); } }
@@ -210,7 +212,35 @@ $('own').onsubmit = async e => {
     drawOwner();
   } catch (x) { if (err && x.status === 400 || x.status === 409) err ? err.textContent = x.message : toast(x.message); else fail(x); }
 };
+$('own').addEventListener('change', e => { if (e.target.id !== 'xa' && e.target.id !== 'xb') return; const a = $('xa').value, b = $('xb').value, bad = !a || !b ? 'Elige las dos fechas.' : a > b ? 'La primera fecha debe ir antes que la segunda.' : b > now.day ? 'La fecha final no puede pasar de hoy.' : daysIn(a, b) > 366 ? 'El corte puede llevar hasta un año.' : ''; $('xe').textContent = bad; $('xls').disabled = !!bad; if (!bad) { cutA = a; cutB = b; drawOwner(); } });
 $('own').addEventListener('input', e => { if (e.target.form?.id === 'cf') cashSum(); if (e.target.form?.id === 'pf') promoHint(); });
+
+/* Excel con el corte de una fecha a otra */
+async function drawCut() {
+  const { summary } = await import('./excel.js'), d = cutData; if (sub !== 'excel' || !d) return;
+  const s = summary(d), t = now.day, w = period('semana', t)[0], m = period('mes', t)[0], pm = period('mes', addDays(m, -1)), on = document.activeElement?.id;
+  const quick = [['Hoy', t, t], ['Esta semana', w, t], ['Semana pasada', addDays(w, -7), addDays(w, -1)], ['Este mes', m, t], ['Mes pasado', ...pm], ['Últimos 3 meses', addDays(t, -89), t]];
+  $('own').innerHTML = `<h1>Tus cuentas en Excel</h1><p class="note">Elige de qué fecha a qué fecha y descarga el reporte.</p>
+  <div class="cats" style="margin-top:18px">${quick.map(([n, a, b]) => `<button type="button" data-cut="${a}|${b}" aria-pressed="${a === cutA && b === cutB}">${n}</button>`).join('')}</div>
+  <div class="cut"><label>Desde<input type="date" id="xa" value="${cutA}" max="${t}"></label><label>Hasta<input type="date" id="xb" value="${cutB}" max="${t}"></label></div><p class="err" id="xe" role="alert"></p>
+  <div class="sheet"><div class="sh"><img src="img/logo.png" alt="" width="116" height="35"><div><b>Reporte de ventas</b><span>${rangeText(d.from, d.to)}</span></div></div>
+    <div class="three"><div><b>${money(s.sold)}</b><span>venta</span></div><div><b>${s.orders && s.missing.length === s.products.length ? 'Falta costo' : money(s.profit)}</b><span>ganancia</span></div><div><b>${s.orders.toLocaleString('es-MX')}</b><span>pedidos</span></div></div>
+    <button type="button" class="go" id="xls" ${s.orders ? '' : 'disabled'}>${s.orders ? 'Descargar Excel' : 'No hay ventas en estas fechas'}</button></div>
+  <h2>Qué trae el archivo</h2><ul class="has">${['Resumen con gráficas', 'Ventas y meta de cada día', 'Horas y días más fuertes', 'Costo y ganancia por producto', 'Cortes de caja', 'Promociones', 'Hoja para restar tus gastos', 'Cada pedido con su detalle'].map(x => `<li>${x}</li>`).join('')}</ul>
+  <p class="note">Solo cuenta pedidos cobrados. La ganancia usa los costos que están en Ajustes${s.missing.length ? `; falta el de ${s.missing.length === 1 ? '1 producto' : s.missing.length + ' productos'}` : ''}.</p>`;
+  if (on === 'xa' || on === 'xb') $(on).focus();
+}
+async function download(b) {
+  const d = cutData, was = b.textContent; b.disabled = true; b.textContent = 'Preparando tu Excel…';
+  try {
+    const { report, fileName } = await import('./excel.js'), orders = []; let after = 0;
+    do { const p = await call('GET', `rows?from=${d.from}&to=${d.to}&after=${after}`); orders.push(...p.orders); after = p.next; } while (after);
+    const logo = new Uint8Array(await (await fetch('img/logo.png')).arrayBuffer()), file = await report(d, orders, logo).build();
+    const url = URL.createObjectURL(new Blob([file], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })), a = document.createElement('a');
+    a.href = url; a.download = fileName(d); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 6e4); toast('Tu Excel está listo en Descargas');
+  } catch (e) { e.status || e.offline ? fail(e) : (console.error(e), toast('No se pudo crear el archivo. Intenta otra vez.')); }
+  b.disabled = false; b.textContent = was;
+}
 
 /* Corte de caja */
 const cashForm = () => ({ opening: read($('co').value), spent: read($('cs').value), counted: read($('cc').value) });
