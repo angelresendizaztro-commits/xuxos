@@ -32,7 +32,7 @@ async function enter(path, body) {
 }
 $('lf').onsubmit = e => { e.preventDefault(); if (DEMO) return; const b = { username: $('lu').value, pass: $('lp').value }; first ? enter('setup', { ...b, name: $('fn').value, code: $('fc').value }) : enter('login', b); };
 $('exit').onclick = async () => { try { await call('POST', 'logout', {}); } catch (e) { return toast(e.message); } out(); };
-function out() { me = null; rep = null; tickets = []; cart = []; edit = null; known.clear(); $('own').innerHTML = ''; $('tickets').innerHTML = ''; $('login').hidden = false; for (const i of ['nav', 'app', 'exit']) $(i).hidden = true; $('when').textContent = ''; $('toast').classList.remove('on'); }
+function out() { me = null; $('sample').hidden = true; rep = null; tickets = []; cart = []; edit = null; known.clear(); $('own').innerHTML = ''; $('tickets').innerHTML = ''; $('login').hidden = false; for (const i of ['nav', 'app', 'exit']) $(i).hidden = true; $('when').textContent = ''; $('toast').classList.remove('on'); }
 async function start() {
   await load(); if (!me) return;
   $('login').hidden = true; for (const i of ['nav', 'app', 'exit']) $(i).hidden = false;
@@ -42,7 +42,7 @@ async function start() {
 const fail = e => { if (e.status === 401 && me) { out(); $('le').textContent = 'Tu sesión terminó. Entra otra vez.'; } else if (!e.offline) toast(e.message); $('offline').hidden = !e.offline; };
 async function load() {
   try {
-    const s = await call('GET', 'state'); me = s.me; now = s.now; skew = now.ms - Date.now(); promos = s.promos; tickets = s.tickets; $('offline').hidden = true;
+    const s = await call('GET', 'state'); me = s.me; now = s.now; $('sample').hidden = !s.demo; skew = now.ms - Date.now(); promos = s.promos; tickets = s.tickets; $('offline').hidden = true;
   } catch (e) { if (me) fail(e); else throw e; }
 }
 function toast(msg, back) {
@@ -192,6 +192,9 @@ $('own').onclick = async e => {
   else if (b.dataset.cd) { cashDay = addDays(box.day, +b.dataset.cd); drawOwner(); }
   else if (b.dataset.b) { by = b.dataset.b; drawSales(); }
   else if (b.dataset.end) { try { await call('PATCH', 'promos/' + b.dataset.end, {}); toast('La promoción terminó'); await load(); drawOwner(); drawOrder(); } catch (x) { fail(x); } }
+  else if (b.id === 'wipe') { b.hidden = true; $('wiping').hidden = false; $('wipeno').focus(); }
+  else if (b.id === 'wipeno') { $('wiping').hidden = true; $('wipe').hidden = false; $('wipe').focus(); }
+  else if (b.id === 'wipeok') { b.disabled = true; try { await call('DELETE', 'demo', { confirm: true }); await load(); drawAll(); toast('Lista para vender de verdad'); } catch (x) { b.disabled = false; $('wiping').querySelector('.err').textContent = x.message; } }
   else if (b.dataset.off) { try { await call('PATCH', 'users/' + b.dataset.off, { active: b.dataset.on === '1' }); drawOwner(); } catch (x) { fail(x); } }
   else if (b.dataset.pw) { $('pwf').hidden = false; $('pwf').dataset.id = b.dataset.pw; $('pwn').textContent = `Nueva contraseña para ${b.dataset.name}`; $('pw').focus(); }
 };
@@ -264,7 +267,7 @@ function drawPromos({ promos: list, costs }) {
 }
 
 /* Ajustes */
-function drawSettings({ users: list, costs, goal }) {
+function drawSettings({ users: list, costs, goal, demo }) {
   $('own').innerHTML = `<h1>Ajustes</h1>
   <h2>Meta de la semana</h2><form class="box" id="gf"><label>Pesos por semana<input id="goal" inputmode="numeric" maxlength="9" value="${goal.toLocaleString('es-MX')}" required></label><p class="err" role="alert"></p><button class="go">Guardar meta</button></form>
   <h2>Cuánto cuesta preparar cada producto</h2><p class="note">Suma carne, tortilla, verdura y empaque. Deja vacío lo que no sepas.</p>
@@ -275,7 +278,11 @@ function drawSettings({ users: list, costs, goal }) {
   <h2>Nuevo usuario</h2>
   <form class="box" id="uf"><label>Nombre<input id="un" maxlength="40" autocomplete="off" required></label><label>Usuario<input id="uu" maxlength="30" autocapitalize="none" autocomplete="off" required></label>
     <label>Contraseña, 10 letras o más<input id="uw" type="password" minlength="10" maxlength="100" autocomplete="new-password" required></label>
-    <label>Acceso<select id="ur"><option value="equipo">Equipo: pedidos y parrilla</option><option value="dueno">Dueño: todo</option></select></label><p class="err" role="alert"></p><button class="go">Crear usuario</button></form>`;
+    <label>Acceso<select id="ur"><option value="equipo">Equipo: pedidos y parrilla</option><option value="dueno">Dueño: todo</option></select></label><p class="err" role="alert"></p><button class="go">Crear usuario</button></form>
+  ${demo ? `<h2>Empezar con ventas reales</h2><p class="note">Ahora ves ventas de ejemplo. Bórralas antes de vender de verdad, para que no se mezclen.</p>
+  <button type="button" class="ghost" id="wipe" style="margin-top:14px">Borrar datos de ejemplo</button>
+  <div class="wipe" id="wiping" hidden><p><b>¿Borrar todo y empezar en cero?</b></p><p>Se borran todos los pedidos, cortes y promociones${demo.own ? `, también ${demo.own === 1 ? 'el pedido que capturaron' : `los ${demo.own} pedidos que capturaron`} ustedes` : ''}. Se quedan los usuarios, la meta y los costos que ya corrigieron. No se puede deshacer.</p>
+  <p class="err" role="alert"></p><div class="row"><button type="button" class="act" id="wipeok">Sí, borrar y empezar</button><button type="button" class="ghost" id="wipeno">No, regresar</button></div></div>` : ''}`;
 }
 
 /* Al día con los demás dispositivos */

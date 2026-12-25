@@ -1,4 +1,5 @@
 import { PRICE, PAY, NOTE_MAX, isDay, addDays, period, previous, priceOn, report, impact } from '../public/core.js';
+import { fillDemo, demoInfo, clearDemo } from './demo.js';
 
 const HOURS = 12, TRIES = 5, LOCK_MIN = 15, ITER = 100000; // 100,000 es el máximo que permite Cloudflare Workers
 const json = (data, status = 200, extra = {}) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...extra } });
@@ -53,7 +54,7 @@ async function api(req, db, env, url) {
   if (m === 'POST' && path === 'logout') { await db.prepare('DELETE FROM sessions WHERE token = ?').bind(await sha(token)).run(); return json({ ok: 1 }, 200, { 'Set-Cookie': cookie('', 0) }); }
 
   // Equipo y dueño
-  if (m === 'GET' && path === 'state') return json({ me: { name: me.name, role: me.role }, now, promos: await promosOn(db, now.day), tickets: await tickets(db) });
+  if (m === 'GET' && path === 'state') return json({ demo: await fillDemo(db, now), me: { name: me.name, role: me.role }, now, promos: await promosOn(db, now.day), tickets: await tickets(db) });
   if (m === 'POST' && path === 'orders') return newOrder(db, body, me, now);
   let id = path.match(/^orders\/(\d+)$/)?.[1];
   if (m === 'PATCH' && id) return changeOrder(db, +id, body, me, now);
@@ -71,11 +72,12 @@ async function api(req, db, env, url) {
     const v = ['opening', 'spent', 'counted'].map(k => amount(body[k], 9999999, 'Revisa las cantidades.')), note = typeof body.note === 'string' ? body.note.trim().slice(0, 120) : '';
     await db.prepare('INSERT INTO cash (day, opening, spent, counted, note, closed_at, closed_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) ON CONFLICT(day) DO UPDATE SET opening = ?2, spent = ?3, counted = ?4, note = ?5, closed_at = ?6, closed_by = ?7').bind(body.day, ...v, note, now.ms, me.id).run(); return json({ ok: 1 });
   }
-  if (path === 'costs' && m === 'GET') return json({ costs: await getCosts(db), goal: await getGoal(db) });
+  if (path === 'costs' && m === 'GET') return json({ costs: await getCosts(db), goal: await getGoal(db), demo: await demoInfo(db) });
   if (path === 'costs' && m === 'PUT') {
     const list = Object.entries(body.costs || {}); need(list.length && list.length <= 60 && list.every(([n]) => Object.hasOwn(PRICE, n)), 'Producto no válido.');
     await db.batch(list.map(([n, c]) => c === null ? db.prepare('DELETE FROM costs WHERE product = ?').bind(n) : db.prepare('INSERT INTO costs (product, cost) VALUES (?1, ?2) ON CONFLICT(product) DO UPDATE SET cost = ?2').bind(n, amount(c, 9999, `Revisa el costo de ${n}.`)))); return json({ ok: 1 });
   }
+  if (path === 'demo' && m === 'DELETE') { need(body.confirm === true, 'Falta confirmar.'); need(await clearDemo(db), 'Ya no hay datos de ejemplo.', 409); return json({ ok: 1 }); }
   if (path === 'promos' && m === 'GET') return listPromos(db, now);
   if (path === 'promos' && m === 'POST') {
     const name = text(body.name, 40, 'Ponle nombre a la promoción.');
