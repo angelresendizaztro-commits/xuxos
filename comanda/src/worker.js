@@ -1,4 +1,4 @@
-import { PRICE, isDay, addDays, period, previous, priceOn, report, impact } from '../public/core.js';
+import { PRICE, NOTE_MAX, isDay, addDays, period, previous, priceOn, report, impact } from '../public/core.js';
 
 const HOURS = 12, TRIES = 5, LOCK_MIN = 15, ITER = 100000; // 100,000 es el máximo que permite Cloudflare Workers
 const json = (data, status = 200, extra = {}) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...extra } });
@@ -133,24 +133,26 @@ const promosOn = async (db, day) => (await db.prepare('SELECT * FROM promos WHER
 async function tickets(db) {
   const [o, i] = await db.batch([
     db.prepare("SELECT id, who, source, due_at, status, done, total FROM orders WHERE status IN ('pendiente', 'listo') ORDER BY due_at"),
-    db.prepare("SELECT order_id, name, qty FROM items WHERE order_id IN (SELECT id FROM orders WHERE status IN ('pendiente', 'listo'))")
+    db.prepare("SELECT id, order_id, name, note, qty FROM items WHERE order_id IN (SELECT id FROM orders WHERE status IN ('pendiente', 'listo')) ORDER BY id")
   ]);
-  return o.results.map(t => ({ ...t, done: JSON.parse(t.done), items: i.results.filter(x => x.order_id === t.id).map(x => [x.name, x.qty]) }));
+  return o.results.map(t => ({ ...t, done: JSON.parse(t.done), items: i.results.filter(x => x.order_id === t.id).map(({ id, name, note, qty }) => ({ id, name, note, qty })) }));
 }
 async function newOrder(db, body, me, now) {
   const who = text(body.who, 24, 'Falta la mesa o el nombre.');
   need(['Mesa', 'Para llevar', 'WhatsApp'].includes(body.source), 'Elige el tipo de pedido.');
   need(typeof body.ref === 'string' && /^[\w-]{8,40}$/.test(body.ref), 'Pedido no válido.');
-  const items = Object.entries(body.items || {});
-  need(items.length && items.length <= 40 && items.every(([n, q]) => Object.hasOwn(PRICE, n) && Number.isInteger(q) && q > 0 && q <= 99), 'Revisa los productos.');
+  // Cada renglón: producto, cantidad y nota ("Sin cebolla"). El mismo producto puede ir en dos renglones con notas distintas.
+  const items = body.items;
+  need(Array.isArray(items) && items.length && items.length <= 40 && items.every(i => i && typeof i.name === 'string' && Object.hasOwn(PRICE, i.name) && Number.isInteger(i.qty) && i.qty > 0 && i.qty <= 99 && typeof i.note === 'string' && i.note.length <= NOTE_MAX && !/[\x00-\x1f]/.test(i.note)), 'Revisa los productos.');
+  need(new Set(items.map(i => i.name + '\n' + i.note.trim())).size === items.length, 'Hay renglones repetidos.');
   const mins = Number.isInteger(body.mins) && body.mins >= 0 && body.mins <= 420 ? body.mins : 15;
   // El precio siempre lo pone el servidor.
-  const promos = await promosOn(db, now.day), rows = items.map(([n, q]) => [n, q, priceOn(n, promos, now.day)]);
+  const promos = await promosOn(db, now.day), rows = items.map(i => [i.name, i.qty, priceOn(i.name, promos, now.day), i.note.trim()]);
   const total = rows.reduce((s, [, q, p]) => s + q * p, 0);
   // `ref` evita que un pedido se repita si el celular lo manda dos veces.
   const res = await db.batch([
     db.prepare('INSERT OR IGNORE INTO orders (ref, who, source, created_at, due_at, total, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(body.ref, who, body.source, now.ms, now.ms + mins * 6e4, total, me.id),
-    ...rows.map(([n, q, p]) => db.prepare('INSERT OR IGNORE INTO items (order_id, name, qty, price) SELECT id, ?, ?, ? FROM orders WHERE ref = ? AND total = ?').bind(n, q, p, body.ref, total)),
+    ...rows.map(([n, q, p, note]) => db.prepare('INSERT OR IGNORE INTO items (order_id, name, note, qty, price) SELECT id, ?, ?, ?, ? FROM orders WHERE ref = ? AND total = ?').bind(n, note, q, p, body.ref, total)),
     db.prepare('SELECT id FROM orders WHERE ref = ?').bind(body.ref)
   ]);
   return json({ id: res.at(-1).results[0].id }, 201);
@@ -158,11 +160,17 @@ async function newOrder(db, body, me, now) {
 const MOVES = { listo: ['pendiente'], pendiente: ['listo', 'cancelado'], cobrado: ['listo'], cancelado: ['pendiente', 'listo'], regresar: ['cobrado'] };
 async function changeOrder(db, id, body, me, now) {
   if (Array.isArray(body.done)) {
-    need(body.done.length <= 40 && body.done.every(n => Object.hasOwn(PRICE, n)), 'Pedido no válido.');
+    need(body.done.length <= 40 && body.done.every(Number.isInteger), 'Pedido no válido.');
     await db.prepare("UPDATE orders SET done = ? WHERE id = ? AND status = 'pendiente'").bind(JSON.stringify(body.done), id).run(); return json({ ok: 1 });
   }
   const from = Object.hasOwn(MOVES, body.status) && MOVES[body.status]; need(from, 'Cambio no válido.');
   const to = body.status === 'regresar' ? 'listo' : body.status;
+  if (to === 'listo' && body.status === 'listo') {
+    // Lo que lleva un cambio se palomea antes de poder marcar el pedido listo.
+    const [o, i] = await db.batch([db.prepare('SELECT done FROM orders WHERE id = ?').bind(id), db.prepare("SELECT id FROM items WHERE order_id = ? AND note <> ''").bind(id)]);
+    const done = JSON.parse(o.results[0]?.done || '[]');
+    need(i.results.every(x => done.includes(x.id)), 'Primero revisa y palomea lo marcado en rojo.', 409);
+  }
   const marks = from.map(() => '?').join(','), paid = to === 'cobrado', closed = paid || to === 'cancelado';
   // Un cobro o una cancelación solo se deshace el mismo día.
   const r = await db.prepare(`UPDATE orders SET status = ?, closed_day = ?, closed_hour = ?, closed_by = ? WHERE id = ? AND status IN (${marks}) AND (closed_day IS NULL OR closed_day = ?)`)

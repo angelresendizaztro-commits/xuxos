@@ -19,12 +19,13 @@ for (const [m, p, b] of [['GET', 'report?range=semana'], ['PUT', 'goal', { goal:
 await is(ow('PUT', 'goal', { goal: 5000 }, { Origin: 'https://malo.example' }), 403);
 await is(ow('PUT', 'goal', { goal: 6000 }), 200); await is(ow('PUT', 'goal', { goal: -1 }), 400);
 // Pedidos: precio del servidor, sin duplicados
-const R = ref(), o = { who: 'Mesa <b>1</b>', source: 'Mesa', items: { Pastor: 3, Refresco: 1 }, ref: R, total: 1 };
+const R = ref(), o = { who: 'Mesa <b>1</b>', source: 'Mesa', items: [{ name: 'Pastor', qty: 2, note: '' }, { name: 'Pastor', qty: 1, note: 'Sin cebolla' }, { name: 'Refresco', qty: 1, note: '' }], ref: R, total: 1 };
 const { id } = await is(eq('POST', 'orders', o), 201); assert.equal((await is(eq('POST', 'orders', o), 201)).id, id);
-let st = await is(eq('GET', 'state'), 200); assert.equal(st.tickets.length, 1); assert.equal(st.tickets[0].total, 152); assert.equal(st.tickets[0].items.length, 2); assert.equal(st.me.role, 'equipo');
-for (const items of [{}, { Pastor: -1 }, { Pastor: 1.5 }, { Otro: 1 }, { constructor: 1 }]) await is(eq('POST', 'orders', { ...o, ref: ref(), items }), 400);
+let st = await is(eq('GET', 'state'), 200); assert.equal(st.tickets.length, 1); assert.equal(st.tickets[0].total, 152); assert.equal(st.tickets[0].items.length, 3); assert.equal(st.me.role, 'equipo');
+for (const items of [{}, [], [null], ...[['Pastor', -1], ['Pastor', 1.5], ['Otro', 1], ['constructor', 1], ['Pastor', 1, 'x'.repeat(81)], ['Pastor', 1, 5]].map(([name, qty, note = '']) => [{ name, qty, note }]), [{ name: 'Pastor', qty: 1, note: '' }, { name: 'Pastor', qty: 1, note: ' ' }]]) await is(eq('POST', 'orders', { ...o, ref: ref(), items }), 400);
 await is(eq('PATCH', `orders/${id}`, { status: 'cobrado' }), 409);
-await is(eq('PATCH', `orders/${id}`, { done: ['Pastor'] }), 200);
+await is(eq('PATCH', `orders/${id}`, { done: [] }), 200); await is(eq('PATCH', `orders/${id}`, { status: 'listo' }), 409); // falta revisar el "sin cebolla"
+await is(eq('PATCH', `orders/${id}`, { done: [st.tickets[0].items.find(i => i.note).id] }), 200);
 await is(eq('PATCH', `orders/${id}`, { status: 'listo' }), 200); await is(eq('PATCH', `orders/${id}`, { status: 'cobrado' }), 200); await is(eq('PATCH', `orders/${id}`, { status: 'cobrado' }), 409);
 const rep = r => is(ow('GET', 'report?range=' + r), 200);
 for (const r of ['dia', 'semana', 'mes']) { const x = await rep(r); assert.equal(x.sold, 152); assert.equal(x.orders, 1); assert.equal(x.top.find(t => t.name === 'Pastor').qty, 3); assert.equal(x.bars.reduce((s, b) => s + b.value, 0), 152, r); }

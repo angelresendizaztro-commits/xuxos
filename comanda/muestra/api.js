@@ -28,11 +28,12 @@ for (const day of span('2026-10-01', TODAY)) {
   }
 }
 let tickets = [], cancelled = [];
-const push = (who, source, items, mins) => { const list = Object.entries(items); tickets.push({ id: next++, who, source, due_at: now().ms + mins * 6e4, status: 'pendiente', done: [], items: list, total: totalOf(list, TODAY) }); return next - 1; };
+let line = 1;
+const push = (who, source, items, mins) => { const list = items.map(i => ({ note: '', ...i, id: line++ })); tickets.push({ id: next++, who, source, due_at: now().ms + mins * 6e4, status: 'pendiente', done: [], items: list, total: totalOf(list.map(i => [i.name, i.qty]), TODAY) }); return next - 1; };
 next = 115;
-push('Mesa 4', 'Mesa', { Tocineta: 3, 'Mejora a quesadilla': 2, Refresco: 2 }, -2); tickets[0].done = ['Refresco'];
-push('Mariana', 'WhatsApp', { 'Hamburguesa de arrachera': 1, Arrachera: 2 }, 18);
-push('Mesa 2', 'Mesa', { 'Pastor ½ kg': 1, 'Cebollitas o nopales': 1, 'Agua grande': 1 }, 11);
+push('Mesa 4', 'Mesa', [{ name: 'Tocineta', qty: 2 }, { name: 'Tocineta', qty: 1, note: 'Sin cebolla, sin cilantro' }, { name: 'Mejora a quesadilla', qty: 2 }, { name: 'Refresco', qty: 2 }], -2); tickets[0].done = [4];
+push('Mariana', 'WhatsApp', [{ name: 'Hamburguesa de arrachera', qty: 1, note: 'Sin jitomate' }, { name: 'Arrachera', qty: 2 }], 18);
+push('Mesa 2', 'Mesa', [{ name: 'Pastor ½ kg', qty: 1 }, { name: 'Cebollitas o nopales', qty: 1 }, { name: 'Agua grande', qty: 1 }], 11);
 
 const rows = () => {
   const days = {}, items = {}, hours = {};
@@ -53,7 +54,8 @@ export async function call(method, path, b) {
   if (key === 'POST orders') return { id: push(b.who, b.source, b.items, b.mins ?? 15) };
   if (key === 'PATCH orders') {
     if (b.done) { t.done = b.done; return {}; }
-    if (b.status === 'cobrado') { t.sale = { day: TODAY, hour: Math.floor(now().hour), total: t.total, items: t.items.map(([n, q]) => [n, q, priceOn(n, promos, TODAY)]) }; t.sale.t = t; sales.push(t.sale); tickets = tickets.filter(x => x !== t); }
+    if (b.status === 'listo' && t.items.some(i => i.note && !t.done.includes(i.id))) throw Object.assign(new Error('Primero revisa y palomea lo marcado en rojo.'), { status: 409 });
+    if (b.status === 'cobrado') { t.sale = { day: TODAY, hour: Math.floor(now().hour), total: t.total, items: t.items.map(i => [i.name, i.qty, priceOn(i.name, promos, TODAY)]) }; t.sale.t = t; sales.push(t.sale); tickets = tickets.filter(x => x !== t); }
     else if (b.status === 'regresar') { const i = sales.findIndex(s => s.t?.id === id); tickets.push(sales[i].t); sales.splice(i, 1); }
     else if (b.status === 'cancelado') { cancelled.push(t); tickets = tickets.filter(x => x !== t); }
     else if (t) t.status = b.status;

@@ -1,4 +1,4 @@
-import { MENU, PRICE, priceOn, move, period, shortDay, addDays } from './core.js';
+import { MENU, PRICE, WITHOUT, CATEGORY, NOTE_MAX, priceOn, move, period, shortDay, addDays } from './core.js';
 import { call, DEMO } from './api.js';
 
 const $ = id => document.getElementById(id);
@@ -9,7 +9,7 @@ const hour = ms => new Intl.DateTimeFormat('es-MX', { timeZone: 'America/Mexico_
 const seg = (list, on, attr) => list.map(([v, t]) => `<button type="button" data-${attr}="${v}" aria-pressed="${v === on}">${t}</button>`).join('');
 
 let me = null, now = null, skew = 0, promos = [], tickets = [], view = 'pedir', sub = 'ventas', known = new Set();
-let cat = 'Tacos', type = 'Mesa', cart = {}, ref = null, sending = false;
+let cat = 'Tacos', type = 'Mesa', cart = [], edit = null, ref = null, sending = false; // cart: renglones { name, qty, note }
 let range = 'semana', date = null, by = 'qty', rep = null, undo = null, timer = 0;
 
 /* Entrar y salir */
@@ -30,7 +30,7 @@ async function enter(path, body) {
 }
 $('lf').onsubmit = e => { e.preventDefault(); if (DEMO) return; const b = { username: $('lu').value, pass: $('lp').value }; first ? enter('setup', { ...b, name: $('fn').value, code: $('fc').value }) : enter('login', b); };
 $('exit').onclick = async () => { try { await call('POST', 'logout', {}); } catch (e) { return toast(e.message); } out(); };
-function out() { me = null; rep = null; tickets = []; cart = {}; known.clear(); $('own').innerHTML = ''; $('tickets').innerHTML = ''; $('login').hidden = false; for (const i of ['nav', 'app', 'exit']) $(i).hidden = true; $('when').textContent = ''; $('toast').classList.remove('on'); }
+function out() { me = null; rep = null; tickets = []; cart = []; edit = null; known.clear(); $('own').innerHTML = ''; $('tickets').innerHTML = ''; $('login').hidden = false; for (const i of ['nav', 'app', 'exit']) $(i).hidden = true; $('when').textContent = ''; $('toast').classList.remove('on'); }
 async function start() {
   await load(); if (!me) return;
   $('login').hidden = true; for (const i of ['nav', 'app', 'exit']) $(i).hidden = false;
@@ -60,31 +60,51 @@ $('nav').onclick = e => { const b = e.target.closest('button'); if (b) { view = 
 
 /* Tomar pedido */
 const cost = n => priceOn(n, promos, now.day);
+const count = n => cart.reduce((s, l) => s + (l.name === n ? l.qty : 0), 0);
+function put(name, note, qty) { // junta renglones iguales y quita los vacíos
+  const l = cart.find(x => x.name === name && x.note === note);
+  if (l) l.qty = Math.min(99, l.qty + qty); else if (qty > 0) cart.push({ name, note, qty });
+  cart = cart.filter(x => x.qty > 0); ref = null;
+}
+const noteOf = e => { const s = e.out.map((x, i) => `${i ? 'sin' : 'Sin'} ${x}`).join(', '), o = e.other.trim(); return (s && o ? `${s}. ${o}` : s || o).slice(0, NOTE_MAX).trim(); };
+const editor = l => `<div class="ed"><p><b>¿Cómo lo quiere?</b></p>
+  ${WITHOUT[CATEGORY[l.name]] ? `<div class="cats">${WITHOUT[CATEGORY[l.name]].map(x => `<button type="button" data-wo="${x}" aria-pressed="${edit.out.includes(x)}">Sin ${x}</button>`).join('')}</div>` : ''}
+  <label class="who">Otro cambio<input id="other" maxlength="50" autocomplete="off" placeholder="Bien dorado, salsa aparte" value="${esc(edit.other)}"></label>
+  ${l.qty > 1 ? `<div class="how"><span>¿Para cuántos de los ${l.qty}?</span><span class="q"><button type="button" data-h="-1" aria-label="Uno menos">−</button><output>${edit.qty}</output><button type="button" data-h="1" aria-label="Uno más">+</button></span></div>` : ''}
+  <button type="button" class="go" data-ok="1">Guardar cambio</button></div>`;
 function drawOrder() {
   $('type').innerHTML = seg([['Mesa', 'Mesa'], ['Para llevar', 'Para llevar'], ['WhatsApp', 'WhatsApp']], type, 't');
   $('wl').textContent = type === 'Mesa' ? 'Número de mesa' : 'Nombre';
   $('cats').innerHTML = Object.keys(MENU).map(c => `<button type="button" data-c="${c}" aria-pressed="${c === cat}">${c}</button>`).join('');
   $('items').innerHTML = MENU[cat].map(([n, p, img]) => {
-    const q = cart[n] || 0, c = cost(n);
+    const q = count(n), c = cost(n);
     return `<div class="it">${img ? `<img src="img/${img}.jpg" alt="">` : ''}<div><b>${n}</b><small>${c < p ? `<strong>${money(c)} promoción</strong>, antes ${money(p)}` : money(p)}</small></div><span class="q">${q ? `<button type="button" data-i="${n}" data-d="-1" aria-label="Quitar ${n}">−</button><output>${q}</output>` : ''}<button type="button" class="plus" data-i="${n}" data-d="1" aria-label="Agregar ${n}">+</button></span></div>`;
   }).join('');
-  const c = Object.values(cart).reduce((a, b) => a + b, 0);
-  $('cart').innerHTML = `<button type="button" id="send" ${c && !sending ? '' : 'disabled'}><span>${c ? `Mandar a la parrilla (${c})` : 'Agrega algo al pedido'}</span><span>${c ? money(Object.entries(cart).reduce((s, [n, q]) => s + q * cost(n), 0)) : ''}</span></button>`;
+  $('lines').innerHTML = cart.length ? `<h2>Repásalo con el cliente</h2>${cart.map((l, i) => `<div class="ln"><div><b>${l.qty} ${l.name}</b>${l.note ? `<strong class="no">${esc(l.note)}</strong>` : '<small>Con todo</small>'}</div><button type="button" class="ghost" data-e="${i}" aria-expanded="${edit?.i === i}">${edit?.i === i ? 'Cerrar' : 'Cambiar'}</button></div>${edit?.i === i ? editor(l) : ''}`).join('')}` : '';
+  const c = cart.reduce((a, l) => a + l.qty, 0);
+  $('cart').innerHTML = `<button type="button" id="send" ${c && !sending ? '' : 'disabled'}><span>${c ? `Mandar a la parrilla (${c})` : 'Agrega algo al pedido'}</span><span>${c ? money(cart.reduce((s, l) => s + l.qty * cost(l.name), 0)) : ''}</span></button>`;
 }
 $('pedir').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.t) { if (type !== b.dataset.t) $('who').value = ''; type = b.dataset.t; drawOrder(); document.querySelector(`[data-t="${type}"]`).focus(); }
   else if (b.dataset.c) { cat = b.dataset.c; drawOrder(); document.querySelector(`[data-c="${cat}"]`).focus(); }
-  else if (b.dataset.i) { const i = b.dataset.i, q = Math.min(99, (cart[i] || 0) + +b.dataset.d); if (q > 0) cart[i] = q; else delete cart[i]; ref = null; drawOrder(); document.querySelector(`.plus[data-i="${i}"]`).focus(); }
+  else if (b.dataset.i) { const i = b.dataset.i, d = +b.dataset.d, l = cart.find(x => x.name === i && !x.note) || cart.findLast(x => x.name === i); put(i, d > 0 ? '' : l.note, d); edit = null; drawOrder(); document.querySelector(`.plus[data-i="${i}"]`).focus(); }
+  else if (b.dataset.e) { const i = +b.dataset.e, l = cart[i]; if (edit?.i === i) edit = null; else { const all = WITHOUT[CATEGORY[l.name]] || [], parts = l.note.split('. '), out = all.filter(x => new RegExp(`(^|, )sin ${x}(,|$)`, 'i').test(parts[0])); edit = { i, out, other: out.length ? parts.slice(1).join('. ') : l.note, qty: l.note ? l.qty : 1 }; } drawOrder(); document.querySelector(`[data-e="${i}"]`).focus(); }
+  else if (b.dataset.wo) { const x = b.dataset.wo; edit.out = edit.out.includes(x) ? edit.out.filter(y => y !== x) : [...edit.out, x]; drawOrder(); document.querySelector(`[data-wo="${x}"]`).focus(); }
+  else if (b.dataset.h) { edit.qty = Math.max(1, Math.min(cart[edit.i].qty, edit.qty + +b.dataset.h)); drawOrder(); document.querySelector(`[data-h="${b.dataset.h}"]`).focus(); }
+  else if (b.dataset.ok) { const l = cart[edit.i], { name, note } = l, q = Math.min(edit.qty, l.qty), n = noteOf(edit); if (n !== note) { put(name, note, -q); put(name, n, q); } edit = null; drawOrder(); $('send').focus({ preventScroll: true }); }
   else if (b.id === 'send') {
+    if (edit) { toast('Guarda o cierra el cambio antes de mandar.'); return; }
     const w = $('who').value.trim(); if (!w) { toast(type === 'Mesa' ? 'Escribe el número de mesa.' : 'Escribe el nombre.'); return $('who').focus(); }
     const who = type === 'Mesa' ? 'Mesa ' + w.replace(/^mesa\s*/i, '') : w;
     ref ||= crypto.randomUUID(); sending = true; drawOrder(); // el mismo folio si hay que reintentar
-    try { await call('POST', 'orders', { who: who.slice(0, 24), source: type, items: cart, mins: +$('mins').value, ref }); cart = {}; ref = null; $('who').value = ''; toast(`${who} ya está en la parrilla`); await load(); }
+    try { await call('POST', 'orders', { who: who.slice(0, 24), source: type, items: cart, mins: +$('mins').value, ref }); cart = []; ref = null; $('who').value = ''; toast(`${who} ya está en la parrilla`); await load(); }
     catch (err) { fail(err); }
     sending = false; if (me) { drawOrder(); drawTickets(); }
   }
 };
+
+$('pedir').addEventListener('input', e => { if (e.target.id === 'other') edit.other = e.target.value; });
 
 /* Parrilla */
 function drawTickets() {
@@ -94,7 +114,7 @@ function drawTickets() {
   const html = tickets.map(k => {
     const ok = k.status === 'listo', late = t > k.due_at && !ok, isNew = known.size && !known.has(k.id);
     return `<article class="tk ${ok ? 'ok' : ''} ${isNew ? 'new' : ''}"><h3>${esc(k.who)}</h3><div class="m"><span>N.º ${k.id} · ${esc(k.source)}</span><span class="${late ? 'late' : ''}">${late ? 'Atrasado' : 'Para las ' + hour(k.due_at)}</span></div>
-    <ul>${k.items.map(([n, q]) => `<li><button type="button" data-n="${k.id}" data-x="${esc(n)}" aria-pressed="${ok || k.done.includes(n)}"><b>${q}</b>${esc(n)}</button></li>`).join('')}</ul>
+    <ul>${k.items.map(l => { const d = ok || k.done.includes(l.id); return `<li class="${l.note ? 'chg' : ''}"><button type="button" data-n="${k.id}" data-x="${l.id}" aria-pressed="${d}"><b>${l.qty}</b><span>${esc(l.name)}${l.note ? `<strong>${esc(l.note)}</strong>` : ''}</span>${l.note ? `<i>${d ? '✓ Revisado' : 'Revisar'}</i>` : ''}</button></li>`; }).join('')}</ul>
     <button type="button" class="act" data-n="${k.id}">${ok ? 'Cobrar ' + money(k.total) : 'Marcar listo'}</button><button type="button" class="del" data-n="${k.id}">Cancelar pedido</button></article>`;
   }).join('') || '<p class="empty">No hay pedidos pendientes. Manda uno desde Tomar pedido.</p>';
   tickets.forEach(k => known.add(k.id)); known.add(0);
@@ -107,7 +127,8 @@ async function change(id, body, msg, back) {
 $('tickets').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   const k = tickets.find(t => t.id === +b.dataset.n); if (!k) return;
-  if (b.dataset.x) { if (k.status === 'listo') return; const x = b.dataset.x; change(k.id, { done: k.done.includes(x) ? k.done.filter(d => d !== x) : [...k.done, x] }); return; }
+  if (b.dataset.x) { if (k.status === 'listo') return; const x = +b.dataset.x; change(k.id, { done: k.done.includes(x) ? k.done.filter(d => d !== x) : [...k.done, x] }); return; }
+  if (b.classList.contains('act') && k.status !== 'listo' && k.items.some(l => l.note && !k.done.includes(l.id))) return toast('Primero revisa y palomea lo marcado en rojo.');
   b.disabled = true;
   if (b.className === 'del') change(k.id, { status: 'cancelado' }, `Se canceló ${k.who}`, 'pendiente');
   else if (k.status === 'listo') change(k.id, { status: 'cobrado' }, `${money(k.total)} sumados a la venta`, 'regresar');

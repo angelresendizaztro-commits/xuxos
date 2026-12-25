@@ -7,6 +7,10 @@ export const MENU = {
   Extras: [['Cebollitas o nopales', 45], ['Jalapeño light con queso', 30], ['Quesadilla', 20]],
   Bebidas: [['Refresco', 35], ['Agua chica', 35], ['Agua grande', 50], ['Rusa', 45], ['Limonada', 45], ['Limonada especial', 50]]
 };
+// Lo que se puede quitar con un toque. Falta que XUXO'S confirme sus ingredientes; lo demás se escribe.
+export const WITHOUT = { Tacos: ['cebolla', 'cilantro', 'jitomate', 'salsa'], Hamburguesa: ['cebolla', 'jitomate', 'lechuga', 'queso', 'aderezo'], 'Por kilo': ['cebolla', 'cilantro', 'salsa'] };
+export const NOTE_MAX = 80;
+export const CATEGORY = Object.fromEntries(Object.entries(MENU).flatMap(([c, l]) => l.map(i => [i[0], c])));
 export const PRICE = Object.fromEntries(Object.values(MENU).flat().map(i => [i[0], i[1]]));
 export const OPEN = 15, CLOSE = 22, OPEN_DAYS = 6; // martes a domingo, 3 a 10 PM
 

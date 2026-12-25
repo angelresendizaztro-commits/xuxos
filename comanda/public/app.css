@@ -43,6 +43,10 @@ main[data-v=pedir]>:not(#pedir),main[data-v=parrilla]>:not(#parrilla),main[data-
 #cart button{width:100%;min-height:60px;background:var(--red);color:#fff;font-size:17px;display:flex;justify-content:space-between;align-items:center;padding:0 20px;box-shadow:0 10px 30px #000a}
 #cart button:disabled{background:#383330;color:#c2bab4;cursor:default}
 
+.ln{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}.ln div{flex:1;line-height:1.3}.ln b,.ln small,.no{display:block}.ln small{color:var(--soft);font-size:14px}.no{color:#ff9aa5;font-weight:800}
+.ed{background:var(--up);border-radius:14px;padding:14px;margin:10px 0;display:grid;gap:12px}.ed .cats{margin:0}.ed .cats button{background:#111010}.ed .cats button[aria-pressed=true]{background:var(--red);color:#fff}.ed input{background:#111010}.how{display:flex;justify-content:space-between;align-items:center;gap:10px}.ed .q button{background:#111010}
+.tk .chg button{background:#ffe1e4;border:2px solid #c9283c;border-radius:8px;margin:5px 0;padding:8px}.tk .chg span{flex:1}.tk .chg strong{display:block;color:#a3142a;font-weight:800;font-size:18px;text-transform:uppercase}.tk .chg i{font-style:normal;font-size:13px;font-weight:700;color:#a3142a}
+.tk .chg button[aria-pressed=true]{background:#e2f2e4;border-color:#1f7a3a;text-decoration:none;color:var(--pink)}.tk .chg button[aria-pressed=true] i{color:#17602d}
 .rail{height:14px;border-radius:4px;margin:18px 0 0;background:linear-gradient(#d8d8d8,#85817f 55%,#4c4846);position:relative;z-index:1}
 #tickets{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:18px;align-items:start;padding:0 6px}
 .tk{background:var(--paper);color:var(--pink);padding:22px 16px 16px;margin-top:-6px;box-shadow:0 12px 22px #0009;clip-path:polygon(0 0,100% 0,100% calc(100% - 8px),95% 100%,90% calc(100% - 8px),85% 100%,80% calc(100% - 8px),75% 100%,70% calc(100% - 8px),65% 100%,60% calc(100% - 8px),55% 100%,50% calc(100% - 8px),45% 100%,40% calc(100% - 8px),35% 100%,30% calc(100% - 8px),25% 100%,20% calc(100% - 8px),15% 100%,10% calc(100% - 8px),5% 100%,0 calc(100% - 8px));padding-bottom:26px}

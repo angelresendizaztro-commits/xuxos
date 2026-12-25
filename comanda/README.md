@@ -4,6 +4,7 @@ Pedidos, parrilla y ventas de XUXO'S. Es un sistema aparte de la página públic
 
 - `public/`: pantallas. `core.js` tiene el menú, los precios y las cuentas; lo usa también el servidor.
 - `src/worker.js`: inicio de sesión, permisos y datos.
+- Ingredientes que se quitan con un toque: `WITHOUT` en `public/core.js`. Falta que XUXO'S confirme la lista.
 - `muestra/api.js`: reemplaza a `public/api.js` para enseñar la comanda con ventas de ejemplo.
 
 **Si cambia un precio, hay que cambiarlo en `public/core.js` y en `../js/pagina.js`.**
