@@ -1,0 +1,56 @@
+// Prueba el servidor real con una base local: npx wrangler dev, y luego node test/api.test.mjs
+import assert from 'node:assert/strict';
+const U = process.env.URL_COMANDA || 'http://localhost:8787';
+const user = () => { let c = ''; return async (m, p, b, h = {}) => { const r = await fetch(U + '/api/' + p, { method: m, headers: { Origin: U, 'Content-Type': 'application/json', Cookie: c, ...h }, body: b && JSON.stringify(b) }); const s = r.headers.get('set-cookie'); if (s) { assert.match(s, /HttpOnly; Secure; SameSite=Strict/); c = s.split(';')[0]; } return { s: r.status, d: await r.json() }; }; };
+const ow = user(), eq = user(), no = user(), P = 'clave-de-prueba-1', ref = () => crypto.randomUUID();
+const is = async (p, s) => { const r = await p; assert.equal(r.s, s, JSON.stringify(r.d)); return r.d; };
+
+await is(no('GET', 'state'), 401);
+await is(no('POST', 'setup', { code: 'mal', username: 'jefe', name: 'Jefe', pass: P }), 403);
+await is(no('POST', 'setup', { code: 'codigo-de-prueba', username: 'jefe', name: 'Jefe', pass: 'corta' }), 400);
+await is(ow('POST', 'setup', { code: 'codigo-de-prueba', username: 'Jefe', name: 'Jefe', pass: P }), 200);
+await is(no('POST', 'setup', { code: 'codigo-de-prueba', username: 'otro', name: 'Otro', pass: P }), 409);
+await is(ow('POST', 'users', { username: 'cocina', name: 'Cocina', role: 'equipo', pass: P }), 201);
+await is(ow('POST', 'users', { username: 'cocina', name: 'Cocina', role: 'equipo', pass: P }), 409);
+await is(eq('POST', 'login', { username: 'cocina', pass: P }), 200);
+// El equipo no entra a nada del dueño
+for (const [m, p, b] of [['GET', 'report?range=semana'], ['PUT', 'goal', { goal: 1000 }], ['GET', 'cash'], ['PUT', 'cash', {}], ['GET', 'costs'], ['PUT', 'costs', {}], ['GET', 'promos'], ['POST', 'promos', {}], ['PATCH', 'promos/1', {}], ['GET', 'users'], ['POST', 'users', {}], ['PATCH', 'users/1', { active: false }]]) await is(eq(m, p, b), 403);
+// Otro sitio no puede mandar cambios
+await is(ow('PUT', 'goal', { goal: 5000 }, { Origin: 'https://malo.example' }), 403);
+await is(ow('PUT', 'goal', { goal: 6000 }), 200); await is(ow('PUT', 'goal', { goal: -1 }), 400);
+// Pedidos: precio del servidor, sin duplicados
+const R = ref(), o = { who: 'Mesa <b>1</b>', source: 'Mesa', items: [{ name: 'Pastor', qty: 2, note: '' }, { name: 'Pastor', qty: 1, note: 'Sin cebolla' }, { name: 'Refresco', qty: 1, note: '' }], ref: R, total: 1 };
+const { id } = await is(eq('POST', 'orders', o), 201); assert.equal((await is(eq('POST', 'orders', o), 201)).id, id);
+let st = await is(eq('GET', 'state'), 200); assert.equal(st.tickets.length, 1); assert.equal(st.tickets[0].total, 152); assert.equal(st.tickets[0].items.length, 3); assert.equal(st.me.role, 'equipo');
+for (const items of [{}, [], [null], ...[['Pastor', -1], ['Pastor', 1.5], ['Otro', 1], ['constructor', 1], ['Pastor', 1, 'x'.repeat(81)], ['Pastor', 1, 5]].map(([name, qty, note = '']) => [{ name, qty, note }]), [{ name: 'Pastor', qty: 1, note: '' }, { name: 'Pastor', qty: 1, note: ' ' }]]) await is(eq('POST', 'orders', { ...o, ref: ref(), items }), 400);
+await is(eq('PATCH', `orders/${id}`, { status: 'cobrado', pay: 'tarjeta' }), 409);
+await is(eq('PATCH', `orders/${id}`, { done: [] }), 200); await is(eq('PATCH', `orders/${id}`, { status: 'listo' }), 409); // falta revisar el "sin cebolla"
+await is(eq('PATCH', `orders/${id}`, { done: [st.tickets[0].items.find(i => i.note).id] }), 200);
+await is(eq('PATCH', `orders/${id}`, { status: 'listo' }), 200); await is(eq('PATCH', `orders/${id}`, { status: 'cobrado' }), 400); await is(eq('PATCH', `orders/${id}`, { status: 'cobrado', pay: 'efectivo' }), 200); await is(eq('PATCH', `orders/${id}`, { status: 'cobrado', pay: 'efectivo' }), 409);
+const rep = r => is(ow('GET', 'report?range=' + r), 200);
+for (const r of ['dia', 'semana', 'mes']) { const x = await rep(r); assert.equal(x.sold, 152); assert.equal(x.orders, 1); assert.equal(x.top.find(t => t.name === 'Pastor').qty, 3); assert.equal(x.bars.reduce((s, b) => s + b.value, 0), 152, r); }
+assert.equal((await rep('semana')).target, 6000);
+// Ganancia: 117 de venta de pastor menos 3 x 14.5; al refresco le falta el costo
+await is(ow('PUT', 'costs', { costs: { Pastor: 14.5 } }), 200); await is(ow('PUT', 'costs', { costs: { Pastor: -1 } }), 400); await is(ow('PUT', 'costs', { costs: { Otro: 1 } }), 400);
+let g = await rep('dia'); assert.equal(g.profit, 73.5); assert.deepEqual(g.missing, ['Refresco']);
+// Corte: 500 + 152 - 100 = 552
+const hoy = st.now.day; assert.deepEqual((await is(ow('GET', 'cash'), 200)).sales, { efectivo: 152 });
+await is(ow('PUT', 'cash', { day: hoy, opening: 500, spent: 100, counted: 540.5 }), 200); await is(ow('PUT', 'cash', { day: hoy, opening: 500, spent: 100 }), 400); await is(ow('PUT', 'cash', { day: '2020-01-01', opening: 0, spent: 0, counted: 0 }), 400); await is(ow('PUT', 'cash', { day: '2999-01-01', opening: 0, spent: 0, counted: 0 }), 400);
+g = await is(ow('GET', 'cash'), 200); assert.equal(g.close.counted, 540.5); assert.equal(g.history[0].diff, -11.5);
+await is(eq('PATCH', `orders/${id}`, { status: 'regresar' }), 200); assert.deepEqual((await is(ow('GET', 'cash'), 200)).sales, {}); assert.equal((await rep('dia')).sold, 0);
+await is(eq('PATCH', `orders/${id}`, { status: 'cancelado' }), 200); assert.equal((await rep('dia')).cancelled.total, 152);
+// Promoción: baja el precio de pedidos nuevos
+const day = st.now.day, promo = { name: 'Prueba', product: 'Pastor', price: 29, start: day, end: day, dows: [0, 1, 2, 3, 4, 5, 6] };
+await is(ow('POST', 'promos', { ...promo, price: 39 }), 400); await is(ow('POST', 'promos', promo), 201);
+await is(eq('POST', 'orders', { ...o, ref: ref() }), 201); st = await is(eq('GET', 'state'), 200); assert.equal(st.tickets[0].total, 122); assert.equal(st.promos.length, 1);
+const pr = (await is(ow('GET', 'promos'), 200)).promos[0]; assert.equal(pr.impact.during.days, 0);
+await is(ow('PATCH', `promos/${pr.id}`, {}), 200); assert.equal((await is(eq('GET', 'state'), 200)).promos.length, 0);
+// Quitar acceso cierra la sesión al momento; no te lo puedes quitar tú
+const us = (await is(ow('GET', 'users'), 200)).users; assert.ok(!JSON.stringify(us).includes('hash'));
+await is(ow('PATCH', `users/${us.find(u => u.me).id}`, { active: false }), 400);
+await is(ow('PATCH', `users/${us.find(u => !u.me).id}`, { active: false }), 200); await is(eq('GET', 'state'), 401); await is(eq('POST', 'login', { username: 'cocina', pass: P }), 401);
+// Se bloquea tras 5 intentos, aunque lleguen a la vez
+const many = await Promise.all(Array.from({ length: 12 }, () => no('POST', 'login', { username: 'jefe', pass: 'incorrecta-1' }))); assert.equal(many.filter(r => r.s === 401).length, 5);
+await is(no('POST', 'login', { username: 'jefe', pass: P }), 429);
+await is(ow('POST', 'logout', {}), 200); await is(ow('GET', 'state'), 401);
+console.log('Todo bien');

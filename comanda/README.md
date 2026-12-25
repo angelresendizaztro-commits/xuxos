@@ -1,0 +1,40 @@
+# Comanda viva
+
+Pedidos, parrilla y ventas de XUXO'S. Es un sistema aparte de la página pública: corre en Cloudflare Workers con una base D1, y la página solo lleva un enlace.
+
+- `public/`: pantallas. `core.js` tiene el menú, los precios y las cuentas; lo usa también el servidor.
+- `src/worker.js`: inicio de sesión, permisos y datos.
+- Ingredientes que se quitan con un toque: `WITHOUT` en `public/core.js`. Falta que XUXO'S confirme la lista.
+- `muestra/api.js`: reemplaza a `public/api.js` para enseñar la comanda con ventas de ejemplo.
+
+**Si cambia un precio, hay que cambiarlo en `public/core.js` y en `../js/pagina.js`.**
+
+## Cuentas
+
+- Debe haber en caja = con lo que se abrió + ventas en efectivo - lo que salió de la caja.
+- Ganancia = venta - costo de preparar. Usa el costo capturado hoy, también para fechas pasadas, y no resta renta, sueldos ni gastos.
+- Una base anterior al corte de caja se actualiza con `migracion-caja.sql`.
+
+## Accesos
+
+| Tipo | Ve |
+|---|---|
+| Equipo | Tomar pedido y Parrilla |
+| Dueño | Todo: ventas, corte de caja, promociones y ajustes (meta, costos y usuarios) |
+
+El servidor revisa el permiso en cada solicitud. La sesión dura 12 horas.
+
+## Publicación
+
+Está en https://xuxos-comanda.bot-capacitacion-tecnica.workers.dev, con la base D1 `xuxos-comanda`. Integrar cambios en GitHub no la actualiza; se publica con `npx wrangler deploy`.
+
+La cuenta del dueño se crea una sola vez en `/#instalar` con el código `SETUP_CODE`. Después se borra con `npx wrangler secret delete SETUP_CODE`.
+
+Falta antes de usarla con ventas reales: respaldo programado de la base y plan en papel si se va el internet.
+
+## Pruebas
+
+    node --test test/core.test.mjs
+    echo SETUP_CODE=codigo-de-prueba > .dev.vars
+    npx wrangler d1 execute xuxos-comanda --local --file schema.sql
+    npx wrangler dev        # en otra terminal: node test/api.test.mjs, con la base vacía

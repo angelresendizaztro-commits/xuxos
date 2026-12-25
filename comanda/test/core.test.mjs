@@ -1,0 +1,23 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { period, previous, report, impact, priceOn, move } from '../public/core.js';
+const base = { goal: 6000, items: [], hours: [] };
+test('la semana va de lunes a domingo, también en domingo y cambio de año', () => {
+  assert.deepEqual(period('semana', '2026-12-20'), ['2026-12-14', '2026-12-20']); assert.deepEqual(period('semana', '2027-01-01'), ['2026-12-28', '2027-01-03']);
+  assert.deepEqual(previous('mes', '2027-01-01'), ['2026-12-01', '2026-12-31']); assert.equal(move('mes', '2026-12-31', -1), '2026-11-30');
+});
+test('el ritmo cuenta días completos y la parte de hoy', () => {
+  const r = report({ ...base, range: 'semana', date: '2026-12-18', now: { day: '2026-12-18', hour: 18.5 }, days: [{ day: '2026-12-15', total: 1200, orders: 5 }, { day: '2026-12-08', total: 600, orders: 3 }, { day: '2026-12-12', total: 900, orders: 3 }] });
+  assert.equal(r.pace, 3500); assert.equal(r.target, 6000); assert.equal(r.before, 600); assert.equal(r.bars.length, 6);
+});
+test('el mes suma lo mismo por semanas', () => {
+  const days = Array.from({ length: 31 }, (_, i) => ({ day: `2026-12-${String(i + 1).padStart(2, '0')}`, total: 10, orders: 1 }));
+  const r = report({ ...base, range: 'mes', date: '2026-12-10', now: { day: '2027-01-05', hour: 16 }, days }); assert.equal(r.sold, 310); assert.equal(r.bars.reduce((s, b) => s + b.value, 0), 310); assert.equal(r.target, 27000);
+});
+test('la promoción se compara con los mismos días y no cuenta hoy', () => {
+  const p = { product: 'Pastor', price: 29, start: '2026-12-02', end: '2026-12-31', dows: [3] };
+  assert.equal(priceOn('Pastor', [p], '2026-12-09'), 29); assert.equal(priceOn('Pastor', [p], '2026-12-10'), 39);
+  const d = (day, total) => ({ day, total }), i = (day, qty) => ({ day, name: 'Pastor', qty, amount: qty * 30 });
+  const x = impact(p, { days: [d('2026-11-18', 1000), d('2026-11-25', 1200), d('2026-11-26', 9999), d('2026-12-02', 1500), d('2026-12-09', 50)], items: [i('2026-11-18', 10), i('2026-12-02', 30)] }, '2026-12-09');
+  assert.deepEqual([x.before.days, x.before.qty, x.before.total, x.during.days, x.during.qty], [2, 5, 1100, 1, 30]);
+});

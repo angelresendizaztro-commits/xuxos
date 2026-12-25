@@ -1,0 +1,6 @@
+# La comanda corre en Cloudflare Workers. Aquí no se publica su código.
+[[redirects]]
+  from = "/comanda/*"
+  to = "/"
+  status = 404
+  force = true
