@@ -1,4 +1,6 @@
 // Menú, fechas y cuentas. Lo usan el servidor y la muestra, para que calculen igual.
+import { isOpen, hasGoal, hoursOf, hourSpan, hourText, weekDays } from './horario.js';
+export { isOpen, hasGoal, hourSpan, hourText, weekDays };
 export const MENU = {
   Tacos: [['Jalapeño XuxoSpecial', 69, 'taco-jalapeno'], ['Tocineta', 52, 'taco-tocineta'], ['Arrachera', 50, 'taco-arrachera'], ['Asada', 42], ['Bistec', 42], ['Chorizo', 39], ['Pastor', 39, 'taco-pastor']],
   Mejoras: [['Mejora a quesadilla', 15], ['Mejora a volcán', 20], ['Mejora a gringa', 30]],
@@ -13,7 +15,6 @@ export const PAY = { efectivo: 'Efectivo', tarjeta: 'Tarjeta', transferencia: 'T
 export const NOTE_MAX = 80;
 export const CATEGORY = Object.fromEntries(Object.entries(MENU).flatMap(([c, l]) => l.map(i => [i[0], c])));
 export const PRICE = Object.fromEntries(Object.values(MENU).flat().map(i => [i[0], i[1]]));
-export const OPEN = 15, CLOSE = 22, OPEN_DAYS = 6; // martes a domingo, 3 a 10 PM
 
 export const DAYS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 const D = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
@@ -22,7 +23,6 @@ const utc = d => new Date(d + 'T00:00:00Z');
 export const isDay = d => typeof d === 'string' && /^\d{4}-\d\d-\d\d$/.test(d) && !isNaN(utc(d)) && utc(d).toISOString().slice(0, 10) === d;
 export const addDays = (d, n) => new Date(+utc(d) + n * 864e5).toISOString().slice(0, 10);
 export const dow = d => utc(d).getUTCDay();
-export const isOpen = d => dow(d) !== 1;
 export const span = (a, b) => { const o = []; for (let d = a; d <= b; d = addDays(d, 1)) o.push(d); return o; };
 export const shortDay = d => `${+d.slice(8)} de ${M[+d.slice(5, 7) - 1]}`;
 export const daysIn = (a, b) => Math.round((utc(b) - utc(a)) / 864e5) + 1;
@@ -56,11 +56,13 @@ const between = (rows, a, b) => rows.filter(r => r.day >= a && r.day <= b);
 export const gain = (r, cost) => cost == null ? null : r.amount - r.qty * cost;
 
 /* days: [{day,total,orders}]  items: [{day,name,qty,amount}]  hours: [{day,hour,total}]  now: {day,hour} */
+// Meta de un día: la de la semana entre los días que se abría entonces. Un día de excepción no suma.
+export const dayGoal = (d, goal) => hasGoal(d) ? goal / weekDays(d).length : 0;
 export function report({ range, date, now, goal, days, items, hours, costs = {} }) {
-  const [a, b] = period(range, date), daily = goal / OPEN_DAYS;
-  const opens = span(a, b).filter(isOpen), target = Math.round(daily * opens.length);
-  const live = now.day >= a && now.day <= b, part = Math.min(1, Math.max(0, (now.hour - OPEN) / (CLOSE - OPEN)));
-  const pace = Math.round(daily * opens.reduce((s, d) => s + (d < now.day ? 1 : d === now.day ? part : 0), 0));
+  const [a, b] = period(range, date), daily = d => dayGoal(d, goal), sumGoal = list => list.reduce((s, d) => s + daily(d), 0);
+  const opens = span(a, b).filter(isOpen), target = Math.round(sumGoal(opens));
+  const live = now.day >= a && now.day <= b, part = (h => h ? Math.min(1, Math.max(0, (now.hour - h[0]) / (h[1] - h[0]))) : 0)(hoursOf(now.day));
+  const pace = Math.round(opens.reduce((s, d) => s + (d < now.day ? 1 : d === now.day ? part : 0) * daily(d), 0));
   const cur = between(days, a, b), sold = total(cur, 'total'), orders = total(cur, 'orders');
 
   let [pa, pb] = previous(range, a);
@@ -69,10 +71,10 @@ export function report({ range, date, now, goal, days, items, hours, costs = {} 
 
   const of = (from, to) => total(between(days, from, to), 'total');
   const bars = range === 'dia'
-    ? Array.from({ length: CLOSE - OPEN }, (_, i) => OPEN + i).map(h => ({ label: `${h - 12} PM`, value: total(hours.filter(x => x.day === a && Math.min(CLOSE - 1, Math.max(OPEN, x.hour)) === h), 'total'), future: live && h > now.hour, now: live && h === Math.floor(now.hour) }))
+    ? hourSpan([a], hours.filter(x => x.day === a).map(x => x.hour)).map(h => ({ label: hourText(h), value: total(hours.filter(x => x.day === a && x.hour === h), 'total'), future: live && h > now.hour, now: live && h === Math.floor(now.hour) }))
     : range === 'semana'
-      ? span(a, b).filter(d => isOpen(d) || of(d, d)).map(d => ({ label: D[dow(d)], value: of(d, d), goal: Math.round(daily), future: d > now.day, now: d === now.day }))
-      : weeks(a, b).map(([x, y]) => ({ label: +x.slice(8) === +y.slice(8) ? `${+x.slice(8)}` : `${+x.slice(8)} al ${+y.slice(8)}`, value: of(x, y), goal: Math.round(daily * span(x, y).filter(isOpen).length), future: x > now.day, now: x <= now.day && y >= now.day }));
+      ? (opens.length || cur.length ? span(a, b).filter(d => isOpen(d) || of(d, d)) : span(a, b)).map(d => ({ label: D[dow(d)], value: of(d, d), goal: Math.round(daily(d)), future: d > now.day, now: d === now.day }))
+      : weeks(a, b).map(([x, y]) => ({ label: +x.slice(8) === +y.slice(8) ? `${+x.slice(8)}` : `${+x.slice(8)} al ${+y.slice(8)}`, value: of(x, y), goal: Math.round(sumGoal(span(x, y))), future: x > now.day, now: x <= now.day && y >= now.day }));
 
   const sums = {};
   for (const r of between(items, a, b)) { const t = sums[r.name] ??= { name: r.name, qty: 0, amount: 0, was: 0, wasAmount: 0 }; t.qty += r.qty; t.amount += r.amount; }
@@ -81,7 +83,7 @@ export function report({ range, date, now, goal, days, items, hours, costs = {} 
   const profit = total(top.filter(t => t.profit !== null), 'profit'), missing = top.filter(t => t.profit === null).map(t => t.name);
   return { profit, missing, range, from: a, to: b, live, title: title(range, a, b), sold, target, pace, orders, before: was, bars, top };
 }
-export function weeks(a, b) { const o = []; for (let x = a; x <= b;) { const y = period('semana', x)[1]; o.push([x, y < b ? y : b]); x = addDays(y, 1); } return o.filter(([x, y]) => span(x, y).some(isOpen)); }
+export function weeks(a, b) { const o = []; for (let x = a; x <= b;) { const y = period('semana', x)[1]; o.push([x, y < b ? y : b]); x = addDays(y, 1); } const open = o.filter(([x, y]) => span(x, y).some(isOpen)); return open.length ? open : o; }
 function title(range, a, b) {
   if (range === 'dia') return `${DAYS[dow(a)]} ${shortDay(a)}`;
   if (range === 'mes') return `${M[+a.slice(5, 7) - 1]} de ${a.slice(0, 4)}`;

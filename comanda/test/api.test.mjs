@@ -51,6 +51,23 @@ await is(ow('POST', 'promos', { ...promo, price: 39 }), 400); await is(ow('POST'
 await is(eq('POST', 'orders', { ...o, ref: ref() }), 201); st = await is(eq('GET', 'state'), 200); assert.equal(st.tickets[0].total, 122); assert.equal(st.promos.length, 1);
 const pr = (await is(ow('GET', 'promos'), 200)).promos[0]; assert.equal(pr.impact.during.days, 0);
 await is(ow('PATCH', `promos/${pr.id}`, {}), 200); assert.equal((await is(eq('GET', 'state'), 200)).promos.length, 0);
+// Horario: solo el dueño lo cambia; cualquiera lo lee
+{
+  const pub = async () => { const r = await fetch(U + '/api/horario'); assert.equal(r.headers.get('access-control-allow-origin'), '*'); return r.json(); }, h0 = await pub(), T = st.now.day, plus = n => new Date(Date.parse(T + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+  assert.deepEqual(Object.keys(h0).sort(), ['days', 'groups', 'notices', 'week']); assert.equal(h0.week[1], null); assert.equal(h0.days.length, 100);
+  const ex = { from: plus(2), to: plus(2), kind: 'cerrado', msg: 'Festejamos <b>un cumpleaños</b>' };
+  for (const c of [eq, no]) for (const [m, p, b] of [['PUT', 'horario', { week: h0.week }], ['POST', 'especial', ex], ['DELETE', 'especial/1', {}]]) await is(c(m, p, b), c === eq ? 403 : 401);
+  await is(ow('POST', 'especial', ex, { Origin: 'https://malo.example' }), 403);
+  for (const bad of [{ kind: 'otro' }, { kind: 'constructor' }, { from: plus(-1) }, { from: '2026-02-30' }, { to: plus(1) }, { to: plus(200) }, { msg: 'x'.repeat(141) }, { msg: 5 }, { kind: 'aviso', msg: ' ' }, { kind: 'especial' }, { kind: 'especial', open: '18:00', close: '15:00' }, { kind: 'especial', open: '25:00', close: '26:00' }]) await is(ow('POST', 'especial', { ...ex, ...bad }), 400);
+  await is(ow('POST', 'especial', ex), 201); await is(ow('POST', 'especial', { ...ex, from: plus(1) }), 400); // no se enciman
+  await is(ow('POST', 'especial', { from: T, to: T, kind: 'especial', open: '10:00', close: '24:00', msg: '' }), 201); await is(ow('POST', 'especial', { from: T, to: plus(3), kind: 'aviso', msg: 'Hola' }), 201);
+  const h1 = await pub(); assert.deepEqual(h1.days[0], [T, ['10:00', '24:00']]); assert.equal(h1.days[2][1], null); assert.equal(h1.notices.length, 3); assert.ok(h1.notices.some(n => n.msg === ex.msg && /no abrimos/.test(n.title)));
+  for (const s of (await is(ow('GET', 'state'), 200)).hours.special) await is(ow('DELETE', `especial/${s.id}`, {}), 200);
+  assert.deepEqual((await pub()).days, h0.days); assert.equal((await pub()).notices.length, 0);
+  for (const w of [null, {}, { ...h0.week, 2: ['15:00'] }, { ...h0.week, 2: ['22:00', '15:00'] }, { ...h0.week, 2: ['a', 'b'] }, { 0: null, 1: null, 2: null, 3: null, 4: null, 5: null, 6: null }]) await is(ow('PUT', 'horario', { week: w }), 400);
+  await is(ow('PUT', 'horario', { week: { ...h0.week, 1: ['09:00', '14:30'], 2: null } }), 200); const h2 = await pub(); assert.deepEqual(h2.week[1], ['09:00', '14:30']); assert.equal(h2.week[2], null); assert.ok(h2.groups.some(g => g.days === 'Lunes' && g.hours === '9 AM a 2:30 PM'));
+  await is(ow('PUT', 'horario', { week: h0.week }), 200);
+}
 // Quitar acceso cierra la sesión al momento; no te lo puedes quitar tú
 const us = (await is(ow('GET', 'users'), 200)).users; assert.ok(!JSON.stringify(us).includes('hash'));
 await is(ow('PATCH', `users/${us.find(u => u.me).id}`, { active: false }), 400);

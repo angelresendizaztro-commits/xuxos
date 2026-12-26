@@ -1,4 +1,5 @@
-import { MENU, PRICE, WITHOUT, CATEGORY, NOTE_MAX, PAY, priceOn, move, period, shortDay, addDays, daysIn, rangeText } from './core.js';
+import { DAYS, MENU, PRICE, WITHOUT, CATEGORY, NOTE_MAX, PAY, priceOn, move, period, shortDay, addDays, daysIn, rangeText } from './core.js';
+import { setHours, getSchedule, noticeOf, rangeOf, timeText, KINDS, MSG_MAX, AHEAD } from './horario.js';
 import { call, DEMO } from './api.js';
 
 const $ = id => document.getElementById(id);
@@ -46,7 +47,7 @@ async function start() {
 const fail = e => { if (e.status === 401 && me) { out(); $('le').textContent = 'Tu sesión terminó. Entra otra vez.'; } else if (!e.offline) toast(e.message); $('offline').hidden = !e.offline; };
 async function load() {
   try {
-    const s = await call('GET', 'state'); me = s.me; now = s.now; $('sample').hidden = !s.demo; skew = now.ms - Date.now(); promos = s.promos; tickets = s.tickets; $('offline').hidden = true;
+    const s = await call('GET', 'state'); me = s.me; now = s.now; setHours(s.hours); $('sample').hidden = !s.demo; skew = now.ms - Date.now(); promos = s.promos; tickets = s.tickets; $('offline').hidden = true;
   } catch (e) { if (me) fail(e); else throw e; }
 }
 function toast(msg, back) {
@@ -146,13 +147,13 @@ $('tickets').onclick = e => {
 /* Dueño */
 $('sub').onclick = e => { const b = e.target.closest('button'); if (b) { sub = b.dataset.s; drawOwner(); } };
 async function drawOwner() {
-  $('sub').innerHTML = seg([['ventas', 'Ventas'], ['excel', 'Excel'], ['caja', 'Caja'], ['promos', 'Promociones'], ['ajustes', 'Ajustes']], sub, 's');
+  $('sub').innerHTML = seg([['ventas', 'Ventas'], ['excel', 'Excel'], ['caja', 'Caja'], ['promos', 'Promociones'], ['horario', 'Horario'], ['ajustes', 'Ajustes']], sub, 's');
   const s = sub;
   try {
-    const get = { excel: () => { cutA ||= period('mes', now.day)[0]; cutB ||= now.day; return call('GET', `export?from=${cutA}&to=${cutB}`); }, ventas: () => call('GET', `report?range=${range}&date=${date}`), caja: () => call('GET', 'cash?day=' + (cashDay || now.day)), promos: () => call('GET', 'promos'), ajustes: async () => ({ ...await call('GET', 'costs'), ...await call('GET', 'users') }) };
+    const get = { excel: () => { cutA ||= period('mes', now.day)[0]; cutB ||= now.day; return call('GET', `export?from=${cutA}&to=${cutB}`); }, ventas: () => call('GET', `report?range=${range}&date=${date}`), caja: () => call('GET', 'cash?day=' + (cashDay || now.day)), promos: () => call('GET', 'promos'), horario: load, ajustes: async () => ({ ...await call('GET', 'costs'), ...await call('GET', 'users') }) };
     const data = await get[s]();
     if (s !== sub || !me) return;
-    if (s === 'ventas') { rep = data; drawSales(); } else if (s === 'excel') { cutData = data; await drawCut(); } else if (s === 'caja') { box = data; drawCash(); } else if (s === 'promos') drawPromos(data); else drawSettings(data);
+    if (s === 'ventas') { rep = data; drawSales(); } else if (s === 'excel') { cutData = data; await drawCut(); } else if (s === 'caja') { box = data; drawCash(); } else if (s === 'promos') drawPromos(data); else if (s === 'horario') drawHours(); else drawSettings(data);
   } catch (e) { fail(e); }
 }
 const TACO = `<path d="M14 52A40 42 0 0 1 95 44L90 56H14Z" fill="#a85f14"/><path d="M5 46Q3 36 12 33 10 22 21 21 22 10 33 12 39 1 49 7 60 0 67 9 79 8 80 19 91 21 89 32 97 37 92 47Z" fill="#3f8f3a"/><path d="M12 44Q16 24 34 20 50 12 66 20 82 25 86 44Z" fill="#6b3014"/><g fill="#c9283c"><circle cx="24" cy="27" r="6"/><circle cx="46" cy="15" r="6.5"/><circle cx="71" cy="21" r="6"/></g><g fill="#fff"><circle cx="35" cy="21" r="3"/><circle cx="59" cy="16" r="3"/><circle cx="80" cy="32" r="3"/></g><path d="M4 56Q8 27 48 27 88 27 92 56 92 60 88 60H8Q4 60 4 56Z" fill="#fff3d6" stroke="#17120a" stroke-width="3"/><g fill="#d99a3d"><circle cx="28" cy="43" r="3"/><circle cx="50" cy="36" r="3.5"/><circle cx="68" cy="48" r="3"/><circle cx="44" cy="51" r="2.5"/></g>`;
@@ -198,6 +199,7 @@ $('own').onclick = async e => {
   else if (b.dataset.cd) { cashDay = addDays(box.day, +b.dataset.cd); drawOwner(); }
   else if (b.dataset.b) { by = b.dataset.b; drawSales(); }
   else if (b.dataset.end) { try { await call('PATCH', 'promos/' + b.dataset.end, {}); toast('La promoción terminó'); await load(); drawOwner(); drawOrder(); } catch (x) { fail(x); } }
+  else if (b.dataset.hx) { b.disabled = true; try { await call('DELETE', 'especial/' + b.dataset.hx, {}); toast('Excepción quitada'); drawOwner(); } catch (x) { b.disabled = false; fail(x); } }
   else if (b.id === 'wipe') { b.hidden = true; $('wiping').hidden = false; $('wipeno').focus(); }
   else if (b.id === 'wipeno') { $('wiping').hidden = true; $('wipe').hidden = false; $('wipe').focus(); }
   else if (b.id === 'wipeok') { b.disabled = true; try { await call('DELETE', 'demo', { confirm: true }); await load(); drawAll(); toast('Lista para vender de verdad'); } catch (x) { b.disabled = false; $('wiping').querySelector('.err').textContent = x.message; } }
@@ -211,13 +213,16 @@ $('own').onsubmit = async e => {
     if (f.id === 'kf') { const o = {}; for (const i of f.querySelectorAll('[data-k]')) { const v = i.value.trim() ? read(i.value) : null; if (i.value.trim() && v === null) { err.textContent = `Revisa el costo de ${i.dataset.k}.`; i.focus(); return; } o[i.dataset.k] = v; } await call('PUT', 'costs', { costs: o }); toast('Costos guardados'); }
     if (f.id === 'gf') { const v = +$('goal').value.replace(/\D/g, ''); await call('PUT', 'goal', { goal: v }); toast('Meta guardada'); }
     if (f.id === 'pf') { await call('POST', 'promos', { name: $('pn').value, product: $('pp').value, price: +$('pc').value, start: $('ps').value, end: $('pe').value, dows: [...f.querySelectorAll('.dw input:checked')].map(i => +i.value) }); toast('Promoción guardada'); await load(); drawOrder(); }
+    if (f.id === 'xf') { await call('POST', 'especial', specialForm()); toast('Excepción guardada'); }
+    if (f.id === 'hf') { await call('PUT', 'horario', { week: Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map(d => [d, f.querySelector(`[data-hd="${d}"]`).checked ? [$(`h${d}a`).value, clockOut($(`h${d}b`).value, true)] : null])) }); toast('Horario guardado'); }
     if (f.id === 'uf') { await call('POST', 'users', { name: $('un').value, username: $('uu').value, pass: $('uw').value, role: $('ur').value }); toast('Usuario creado'); }
     if (f.id === 'pwf') { await call('PATCH', 'users/' + f.dataset.id, { pass: $('pw').value }); toast('Contraseña cambiada'); }
     drawOwner();
   } catch (x) { if (err && x.status === 400 || x.status === 409) err ? err.textContent = x.message : toast(x.message); else fail(x); }
 };
 $('own').addEventListener('change', e => { if (e.target.id !== 'xa' && e.target.id !== 'xb') return; const a = $('xa').value, b = $('xb').value, bad = !a || !b ? 'Elige las dos fechas.' : a > b ? 'La primera fecha debe ir antes que la segunda.' : b > now.day ? 'La fecha final no puede pasar de hoy.' : daysIn(a, b) > 366 ? 'El corte puede llevar hasta un año.' : ''; $('xe').textContent = bad; $('xls').disabled = !!bad; if (!bad) { cutA = a; cutB = b; drawOwner(); } });
-$('own').addEventListener('input', e => { if (e.target.form?.id === 'cf') cashSum(); if (e.target.form?.id === 'pf') promoHint(); });
+$('own').addEventListener('change', e => { const d = e.target.dataset.hd; if (d) { const r = e.target.closest('.hr'); r.querySelector('.hs').hidden = !e.target.checked; r.querySelector('.no2').hidden = e.target.checked; } });
+$('own').addEventListener('input', e => { if (e.target.form?.id === 'xf') { if (e.target.id === 'ha' && $('hb').value < e.target.value) $('hb').value = e.target.value; specialHint(); } if (e.target.form?.id === 'cf') cashSum(); if (e.target.form?.id === 'pf') promoHint(); });
 
 /* Excel con el corte de una fecha a otra */
 async function drawCut() {
@@ -274,7 +279,7 @@ function drawCash() {
 }
 
 /* Promociones */
-const DOW = [[2, 'Mar'], [3, 'Mié'], [4, 'Jue'], [5, 'Vie'], [6, 'Sáb'], [0, 'Dom']];
+const DOW = [[1, 'Lun'], [2, 'Mar'], [3, 'Mié'], [4, 'Jue'], [5, 'Vie'], [6, 'Sáb'], [0, 'Dom']];
 let costNow = {};
 const promoHint = () => { const n = $('pp').value, p = +$('pc').value, c = costNow[n]; $('ph').textContent = !p ? '' : c == null ? 'Captura su costo en Ajustes para saber cuánto deja.' : p > c ? `Deja ${cents(p - c)} por pieza. Hoy deja ${cents(PRICE[n] - c)}.` : `Ojo: cuesta ${cents(c)}, a ese precio se pierde dinero.`; };
 function drawPromos({ promos: list, costs }) {
@@ -298,6 +303,30 @@ function drawPromos({ promos: list, costs }) {
     <label>Empieza<input id="ps" type="date" value="${now.day}" required></label><label>Termina<input id="pe" type="date" value="${addDays(now.day, 27)}" required></label>
     <fieldset class="dw"><legend>Días</legend>${DOW.map(([d, n]) => `<label><input type="checkbox" value="${d}" aria-label="${n}"><span>${n}</span></label>`).join('')}</fieldset>
     <p class="note" id="ph" role="status"></p><p class="err" role="alert"></p><button class="go">Guardar promoción</button></form>`;
+}
+
+/* Horario y días de excepción */
+const clockIn = t => t === '24:00' ? '00:00' : t, clockOut = (t, end) => end && t === '00:00' ? '24:00' : t;
+const specialForm = () => ({ kind: $('hk').value, from: $('ha').value, to: $('hb').value || $('ha').value, open: $('ho').value, close: clockOut($('hc').value, true), msg: $('hm').value.trim() });
+function specialHint() {
+  const s = specialForm(); for (const i of ['hol', 'hcl']) $(i).hidden = s.kind !== 'especial'; $('hm').required = s.kind === 'aviso';
+  if (!s.from || s.to < s.from || s.kind === 'especial' && !($('ho').value && $('hc').value)) { $('hp').hidden = true; return; }
+  const { title, msg } = noticeOf(s, ''); $('hp').hidden = !title && !msg; $('hp').innerHTML = `<small>Así lo verán en la página</small>${title ? `<b>${esc(title)}</b>` : ''}${msg ? `<span>${esc(msg)}</span>` : ''}`;
+}
+function drawHours() {
+  const { week, special } = getSchedule(), next = special.filter(s => s.to >= now.day).sort((a, b) => a.from < b.from ? -1 : 1);
+  $('own').innerHTML = `<h1>Horario</h1><p class="note">Lo que guardes aquí se actualiza en tu página en un par de minutos. En Google Maps se cambia aparte.</p>
+  <h2>Días de excepción</h2><p class="note">Para un cumpleaños, vacaciones o un día con otro horario. El aviso de que no abres sale en la página desde ${AHEAD} días antes, y ese día no cuenta para la meta.</p>
+  <div style="margin-top:14px">${next.map(s => `<div class="usr"><div><b>${esc(rangeOf(s))}</b><small>${s.kind === 'especial' ? `Abres de ${timeText(s.open)} a ${timeText(s.close)}` : { cerrado: 'No abres', aviso: 'Horario normal, con mensaje' }[s.kind]}${s.msg ? `. “${esc(s.msg)}”` : ''}</small></div><button type="button" class="ghost" data-hx="${s.id}" aria-label="Quitar: ${esc(rangeOf(s))}">Quitar</button></div>`).join('') || '<p class="empty">No hay excepciones próximas.</p>'}</div>
+  <form class="box" id="xf"><label>¿Qué pasa ese día?<select id="hk">${Object.entries(KINDS).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select></label>
+    <label>Desde<input type="date" id="ha" min="${now.day}" required></label><label>Hasta<input type="date" id="hb" min="${now.day}"></label>
+    <label id="hol" hidden>Abres<input type="time" id="ho"></label><label id="hcl" hidden>Cierras<input type="time" id="hc"></label>
+    <label class="full">Mensaje para tus clientes, si quieres<input id="hm" maxlength="${MSG_MAX}" autocomplete="off" placeholder="Hoy festejamos un cumpleaños. Los esperamos mañana."></label>
+    <p class="seen full" id="hp" hidden></p><p class="err" role="alert"></p><button class="go">Guardar excepción</button></form>
+  <h2>Horario de cada semana</h2>
+  <form id="hf">${[1, 2, 3, 4, 5, 6, 0].map(d => { const h = week[d], ref = h || Object.values(week).find(Boolean); return `<fieldset class="hr"><legend class="vh">${DAYS[d]}</legend><label class="on"><input type="checkbox" data-hd="${d}" ${h ? 'checked' : ''}><span>${DAYS[d]}</span></label><span class="hs" ${h ? '' : 'hidden'}><input type="time" id="h${d}a" value="${clockIn(ref[0])}" aria-label="${DAYS[d]}, abre"> a <input type="time" id="h${d}b" value="${clockIn(ref[1])}" aria-label="${DAYS[d]}, cierra"></span><span class="no2" ${h ? 'hidden' : ''}>Cerrado</span></fieldset>`; }).join('')}
+  <p class="err" role="alert"></p><button class="go">Guardar horario</button></form>`;
+  specialHint();
 }
 
 /* Ajustes */

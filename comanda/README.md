@@ -14,6 +14,15 @@ Pedidos, parrilla y ventas de XUXO'S. Es un sistema aparte de la página públic
 
 Dueño > Excel. Se elige de qué fecha a qué fecha, hasta 366 días, y se descarga. Lleva resumen, ventas por día, días y horas, productos, caja, promociones, una hoja para restar gastos, pedidos y detalle. Solo el dueño puede bajarlo.
 
+## Horario
+
+Dueño > Horario. Cambia la hora de abrir y cerrar de cada día y agrega excepciones: no abrimos, otro horario, o solo un mensaje. La página lo lee de `/api/horario`, que es público y solo entrega horario y avisos. Sin conexión, la página muestra el horario escrito en su código.
+
+- Un cierre avisa en la página desde 7 días antes. Un mensaje solo sale en sus fechas.
+- Un día cerrado no cuenta para la meta. Un día de descanso que se abre por excepción tampoco la sube.
+- Un horario nuevo cuenta desde el día en que se guarda; las metas anteriores no cambian.
+- Se guarda en `settings` (`hours` y `special`); no hay que migrar la base. No admite cerrar después de medianoche.
+
 ## Cuentas
 
 - Debe haber en caja = con lo que se abrió + ventas en efectivo - lo que salió de la caja.
@@ -29,7 +38,7 @@ Dueño > Excel. Se elige de qué fecha a qué fecha, hasta 366 días, y se desca
 | Tipo | Ve |
 |---|---|
 | Equipo | Tomar pedido y Parrilla |
-| Dueño | Todo: ventas, corte de caja, promociones y ajustes (meta, costos y usuarios) |
+| Dueño | Todo: ventas, corte de caja, promociones, horario y ajustes (meta, costos y usuarios) |
 
 El servidor revisa el permiso en cada solicitud. La sesión dura 12 horas.
 

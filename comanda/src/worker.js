@@ -1,4 +1,5 @@
 import { PRICE, PAY, NOTE_MAX, isDay, addDays, daysIn, before, period, previous, priceOn, report, impact } from '../public/core.js';
+import { setHours, getSchedule, changeWeek, publicHours, wrongWeek, wrongSpecial } from '../public/horario.js';
 import { fillDemo, demoInfo, clearDemo } from './demo.js';
 
 const HOURS = 12, TRIES = 5, LOCK_MIN = 15, ITER = 100000; // 100,000 es el máximo que permite Cloudflare Workers
@@ -45,6 +46,7 @@ async function api(req, db, env, url) {
     try { body = JSON.parse(raw); } catch { throw new Fail(400, 'Solicitud no válida.'); }
     need(body && typeof body === 'object' && !Array.isArray(body), 'Solicitud no válida.');
   }
+  if (m === 'GET' && path === 'horario') { await loadHours(db); return json(publicHours(now.day), 200, { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'public, max-age=60' }); } // sin cuenta: lo leen las páginas
   if (m === 'POST' && path === 'login') return login(req, db, body, now);
   if (m === 'POST' && path === 'setup') return setup(db, env, body, now);
 
@@ -53,8 +55,9 @@ async function api(req, db, env, url) {
   need(me, 'Inicia sesión.', 401);
   if (m === 'POST' && path === 'logout') { await db.prepare('DELETE FROM sessions WHERE token = ?').bind(await sha(token)).run(); return json({ ok: 1 }, 200, { 'Set-Cookie': cookie('', 0) }); }
 
+  await loadHours(db);
   // Equipo y dueño
-  if (m === 'GET' && path === 'state') return json({ demo: await fillDemo(db, now), me: { name: me.name, role: me.role }, now, promos: await promosOn(db, now.day), tickets: await tickets(db) });
+  if (m === 'GET' && path === 'state') return json({ demo: await fillDemo(db, now), hours: getSchedule(), me: { name: me.name, role: me.role }, now, promos: await promosOn(db, now.day), tickets: await tickets(db) });
   if (m === 'POST' && path === 'orders') return newOrder(db, body, me, now);
   let id = path.match(/^orders\/(\d+)$/)?.[1];
   if (m === 'PATCH' && id) return changeOrder(db, +id, body, me, now);
@@ -67,6 +70,20 @@ async function api(req, db, env, url) {
   if (m === 'PUT' && path === 'goal') {
     need(Number.isInteger(body.goal) && body.goal >= 100 && body.goal <= 9999999, 'Escribe una meta válida.');
     await db.prepare("INSERT INTO settings (key, value) VALUES ('goal', ?1) ON CONFLICT(key) DO UPDATE SET value = ?1").bind(String(body.goal)).run(); return json({ ok: 1 });
+  }
+  if (m === 'PUT' && path === 'horario') {
+    const bad = wrongWeek(body.week); need(!bad, bad);
+    await save(db, 'hours', changeWeek(Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map(d => [d, body.week[d]])), now.day)); return json({ ok: 1 });
+  }
+  if (m === 'POST' && path === 'especial') {
+    const { from, to, kind, open, close } = body, s = { id: now.ms, from, to, kind, msg: typeof body.msg === 'string' ? body.msg.trim() : body.msg, ...(kind === 'especial' ? { open, close } : {}) }, bad = wrongSpecial(s, now.day, isDay); need(!bad, bad);
+    const list = getSchedule().special; need(list.filter(x => x.to >= now.day).length < 30, 'Ya hay muchas excepciones. Quita alguna.');
+    await save(db, 'special', [...list, s].slice(-200)); return json({ ok: 1 }, 201); // las pasadas se quedan para que las cuentas de esos días no cambien
+  }
+  const gone = path.match(/^especial\/(\d+)$/)?.[1];
+  if (m === 'DELETE' && gone) {
+    // Si ya empezó, se termina ayer; si no, se quita.
+    await save(db, 'special', getSchedule().special.flatMap(x => x.id !== +gone ? [x] : x.from < now.day ? [{ ...x, to: x.to < now.day ? x.to : addDays(now.day, -1) }] : [])); return json({ ok: 1 });
   }
   if (path === 'cash' && m === 'GET') return getCash(db, url, now);
   if (path === 'cash' && m === 'PUT') {
@@ -111,6 +128,12 @@ async function api(req, db, env, url) {
     return json({ ok: 1 });
   }
   throw new Fail(404, 'No encontrado.');
+}
+
+const save = (db, key, value) => db.prepare('INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2').bind(key, JSON.stringify(value)).run();
+async function loadHours(db) {
+  const o = Object.fromEntries((await db.prepare("SELECT key, value FROM settings WHERE key IN ('hours', 'special')").all()).results.map(r => [r.key, JSON.parse(r.value)]));
+  setHours({ ...o.hours, special: o.special });
 }
 
 async function login(req, db, body, now) {

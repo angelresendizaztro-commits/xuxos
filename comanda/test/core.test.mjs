@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { setHours, getSchedule, changeWeek, isOpen, publicHours } from '../public/horario.js';
 import { period, previous, report, impact, priceOn, move } from '../public/core.js';
 const base = { goal: 6000, items: [], hours: [] };
 test('la semana va de lunes a domingo, también en domingo y cambio de año', () => {
@@ -20,4 +21,21 @@ test('la promoción se compara con los mismos días y no cuenta hoy', () => {
   const d = (day, total) => ({ day, total }), i = (day, qty) => ({ day, name: 'Pastor', qty, amount: qty * 30 });
   const x = impact(p, { days: [d('2026-11-18', 1000), d('2026-11-25', 1200), d('2026-11-26', 9999), d('2026-12-02', 1500), d('2026-12-09', 50)], items: [i('2026-11-18', 10), i('2026-12-02', 30)] }, '2026-12-09');
   assert.deepEqual([x.before.days, x.before.qty, x.before.total, x.during.days, x.during.qty], [2, 5, 1100, 1, 30]);
+});
+test('los días de excepción cambian la meta, el horario y el aviso', () => {
+  const s = (from, to, kind, x = {}) => ({ id: 1, from, to, kind, msg: '', ...x }), run = () => report({ ...base, range: 'semana', date: '2026-12-18', now: { day: '2026-12-18', hour: 0 }, days: [] });
+  const t0 = run().target, n0 = run().bars.length;
+  setHours({ special: [s('2026-12-19', '2026-12-19', 'cerrado')] }); assert.ok(run().target < t0); assert.equal(run().bars.length, n0 - 1); assert.equal(isOpen('2026-12-19'), false);
+  setHours({ special: [s('2026-12-14', '2026-12-14', 'especial', { open: '10:00', close: '14:00' })] }); assert.equal(run().target, t0); assert.equal(isOpen('2026-12-14'), true); // lunes extra: se vende, pero no sube la meta
+  assert.equal(report({ ...base, range: 'dia', date: '2026-12-14', now: { day: '2026-12-15', hour: 0 }, days: [] }).bars.map(b => b.label).join(), '10 AM,11 AM,12 PM,1 PM');
+  setHours({ special: [s('2026-12-14', '2026-12-20', 'cerrado')] }); const r = run(); assert.equal(r.target, 0); assert.equal(r.pace, 0); for (const x of ['dia', 'semana', 'mes']) assert.ok(report({ ...base, range: x, date: '2026-12-18', now: { day: '2026-12-18', hour: 16 }, days: [] }).bars.length);
+  assert.equal(publicHours('2026-12-13').notices[0].title, 'Del 14 al 20 de diciembre no abrimos.'); assert.equal(publicHours('2026-12-01').notices.length, 0);
+  assert.equal(publicHours('2026-12-15').notices[0].title, 'Hoy no abrimos. Regresamos a nuestro horario después del domingo 20 de diciembre.');
+  setHours({}); assert.equal(run().target, t0);
+});
+test('un horario nuevo no cambia las metas de semanas pasadas', () => {
+  const at = date => report({ ...base, range: 'semana', date, now: { day: '2026-12-18', hour: 0 }, days: [] }), t0 = at('2026-12-08').target, w = getSchedule().week;
+  setHours(changeWeek({ ...w, 1: ['14:00', '20:00'] }, '2026-12-18')); assert.equal(at('2026-12-08').target, t0); assert.equal(isOpen('2026-12-07'), false); assert.equal(isOpen('2026-12-21'), true); assert.equal(at('2026-12-22').target, t0); assert.equal(at('2026-12-22').bars.length, 7);
+  setHours(changeWeek({ ...w, 0: null }, '2026-12-18')); assert.equal(getSchedule().past.length, 1); assert.equal(isOpen('2026-12-20'), false);
+  setHours({});
 });

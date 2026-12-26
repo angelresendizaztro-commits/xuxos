@@ -1,6 +1,6 @@
 // Arma el reporte de ventas en Excel. d: datos ya sumados del corte; orders: detalle de pedidos; logo: PNG.
 import { book, cell, range, serial } from './xlsx.js';
-import { PRICE, CATEGORY, PAY, DAYS, OPEN, CLOSE, OPEN_DAYS, daysIn, dow, isOpen, span, weeks, shortDay, rangeText, total, gain } from './core.js';
+import { PRICE, CATEGORY, PAY, DAYS, daysIn, dow, isOpen, dayGoal, hourSpan, hourText, weekDays, span, weeks, shortDay, rangeText, total, gain } from './core.js';
 
 const CARBON = '2A211D', ROJO = 'C9283C', ORO = 'FFCC33', FUEGO = 'FF7A1A', HOJA = '1F6B2E', PAPEL = 'FBF7F0', LINEA = 'E6DCCF', GRIS = '6B6059', CLARO = 'FFEBD9', CREMA = 'FFF4D6';
 const PESOS = '"$"#,##0;[Red]-"$"#,##0', CENT = '"$"#,##0.00;[Red]-"$"#,##0.00', DIF = '+"$"#,##0;[Red]-"$"#,##0;"$"0', NUM = '#,##0', PCT = '0.0%', FECHA = 'dd/mm/yyyy', HORA = 'hh:mm';
@@ -43,7 +43,7 @@ export function report(d, orders, logo) {
   const s = summary(d), when = rangeText(d.from, d.to), wb = book({ title: `XUXO'S Grill, reporte de ventas. ${when}`, author: "Comanda viva XUXO'S" });
   const H = { bold: true, color: 'FFFFFF', fill: CARBON, wrap: true, align: 'center', bottom: [ORO, 'medium'] }, HL = { ...H, align: 'left', indent: 1 };
   const base = (i, x) => ({ fill: i % 2 ? PAPEL : 'FFFFFF', bottom: [LINEA], ...x }), T = x => ({ bold: true, fill: CREMA, top: [CARBON, 'medium'], bottom: [CARBON, 'medium'], ...x });
-  const goalOf = day => isOpen(day) ? Math.round(d.goal / OPEN_DAYS) : 0;
+  const goalOf = day => Math.round(dayGoal(day, d.goal));
   const stamp = new Intl.DateTimeFormat('es-MX', { timeZone: 'America/Mexico_City', dateStyle: 'long', timeStyle: 'short' }).format(d.now.ms).replace(/\sa\.\s?m\./, ' AM').replace(/\sp\.\s?m\./, ' PM');
 
   /* Encabezado igual en todas las hojas */
@@ -73,21 +73,21 @@ export function report(d, orders, logo) {
   list.forEach((x, i) => V.set(a + i, 15, `${DAYS[dow(x)].slice(0, 3)} ${+x.slice(8)}`, { size: 9, color: GRIS, wrap: true }));
   const vt = z + 1, col1 = (k, v) => F(`SUM(${range(a, k, z, k)})`, v), goals = list.reduce((x, y) => x + goalOf(y), 0);
   V.set(vt, 1, 'Total', T({ indent: 1 })).set(vt, 2, null, T()).set(vt, 3, col1(3, s.orders), T({ format: NUM })).row(vt, 4, [col1(4, total(d.days, 'efectivo')), col1(5, total(d.days, 'tarjeta')), col1(6, total(d.days, 'transferencia')), col1(7, s.sold), col1(8, goals)], T({ format: PESOS })).set(vt, 9, col1(9, s.sold - goals), T({ format: DIF, color: HOJA })).set(vt, 10, col1(10, s.profit), T({ format: PESOS })).height(vt, 24);
-  V.set(vt + 2, 1, 'La meta de la semana se reparte igual entre los 6 días abiertos. La ganancia es la venta menos el costo de preparar.', { size: 10, color: GRIS, italic: true });
+  V.set(vt + 2, 1, 'La meta de la semana se reparte igual entre los días que se abre. La ganancia es la venta menos el costo de preparar.', { size: 10, color: GRIS, italic: true });
   // Por semana, a la derecha
   const wk = weeks(d.from, d.to), sumOf = (x, y) => d.days.filter(q => q.day >= x && q.day <= y);
   V.row(r0, 12, ['Semana', 'Venta', 'Pedidos'], [HL, H, H]);
   wk.forEach(([x, y], i) => { const q = sumOf(x, y), w = `${serial(x)}`, k = `${serial(y)}`, crit = `${range(a, 1, z, 1).replace(/([A-Z]+)(\d+)/g, '$$$1$$$2')},">=${w}",${range(a, 1, z, 1).replace(/([A-Z]+)(\d+)/g, '$$$1$$$2')},"<=${k}"`; V.set(a + i, 12, `${+x.slice(8)} ${mon(x)} al ${+y.slice(8)} ${mon(y)}`, base(i, { indent: 1, align: 'left' })).set(a + i, 13, F(`SUMIFS(${cell(a, 7, 1)}:${cell(z, 7, 1)},${crit})`, total(q, 'total')), base(i, { format: PESOS, bold: true })).set(a + i, 14, F(`SUMIFS(${cell(a, 3, 1)}:${cell(z, 3, 1)},${crit})`, total(q, 'orders')), base(i, { format: NUM })); });
 
   /* 3. Días y horas */
-  const hours = Array.from({ length: CLOSE - OPEN }, (_, i) => OPEN + i), open = [2, 3, 4, 5, 6, 0], nDays = open.map(w => list.filter(x => dow(x) === w && (x < d.now.day || by[x])).length);
-  const Q = wb.sheet('Días y horas', { cols: [2, 16, ...Array(6).fill(13), 14, 2] });
-  r0 = banner(Q, 9, 'Días y horas', sub);
+  const hours = hourSpan(list, d.hours.map(x => x.hour)), open = [1, 2, 3, 4, 5, 6, 0].filter(w => weekDays().includes(w) || list.some(x => dow(x) === w)), last = open.length - 1, nDays = open.map(w => list.filter(x => dow(x) === w && (x < d.now.day || by[x])).length);
+  const Q = wb.sheet('Días y horas', { cols: [2, 16, ...Array(7).fill(13), 14, 2] });
+  r0 = banner(Q, 10, 'Días y horas', sub);
   Q.set(r0, 1, 'Venta promedio por hora. Entre más oscuro, más se vende.', { bold: true, color: CARBON, size: 12 });
-  Q.row(r0 + 1, 1, ['Hora', ...open.map(w => DAYS[w])], [HL, ...Array(6).fill(H)]).height(r0 + 1, 24);
-  const heat = hours.map(h => open.map((w, k) => nDays[k] ? Math.round(d.hours.filter(x => dow(x.day) === w && Math.min(CLOSE - 1, Math.max(OPEN, x.hour)) === h).reduce((p, x) => p + x.total, 0) / nDays[k]) : 0));
-  hours.forEach((h, i) => { Q.set(r0 + 2 + i, 1, `${h - 12} a ${h - 11} PM`, { indent: 1, align: 'left', bold: true, bottom: [LINEA] }).row(r0 + 2 + i, 2, heat[i], { format: PESOS + ';"-"', align: 'center', bottom: [LINEA] }).height(r0 + 2 + i, 21); });
-  Q.scale(range(r0 + 2, 2, r0 + 1 + hours.length, 7), 'FFFFFF', FUEGO);
+  Q.row(r0 + 1, 1, ['Hora', ...open.map(w => DAYS[w])], [HL, ...open.map(() => H)]).height(r0 + 1, 24);
+  const heat = hours.map(h => open.map((w, k) => nDays[k] ? Math.round(d.hours.filter(x => dow(x.day) === w && x.hour === h).reduce((p, x) => p + x.total, 0) / nDays[k]) : 0));
+  hours.forEach((h, i) => { Q.set(r0 + 2 + i, 1, `${hourText(h)} a ${hourText(h + 1)}`, { indent: 1, align: 'left', bold: true, bottom: [LINEA] }).row(r0 + 2 + i, 2, heat[i], { format: PESOS + ';"-"', align: 'center', bottom: [LINEA] }).height(r0 + 2 + i, 21); });
+  Q.scale(range(r0 + 2, 2, r0 + 1 + hours.length, 2 + last), 'FFFFFF', FUEGO);
   const dq = r0 + hours.length + 4; Q.set(dq, 1, 'Cuánto vende cada día de la semana', { bold: true, color: CARBON, size: 12 });
   Q.row(dq + 1, 1, ['Día', 'Días en el corte', 'Venta total', 'Promedio por día'], [HL, H, H, H]).height(dq + 1, 32);
   const vr = c => `'Ventas por día'!${cell(a, c, 1)}:${cell(z, c, 1)}`, avg = open.map((w, k) => { const t = total(d.days.filter(x => dow(x.day) === w), 'total'); return [t, nDays[k] ? t / nDays[k] : 0]; });
@@ -186,7 +186,7 @@ export function report(d, orders, logo) {
     R.chart({ kind: 'donut', title: 'Cómo pagaron', at: [9, rr, 13, rr + 14], cats: { ref: `'Resumen'!${cell(rr + 33, 7, 1)}:${cell(rr + 35, 7, 1)}`, v: Object.values(PAY) }, vals: { ref: `'Resumen'!${cell(rr + 33, 9, 1)}:${cell(rr + 35, 9, 1)}`, v: Object.keys(PAY).map(k => total(d.days, k)) }, colors: [ROJO, FUEGO, CARBON] });
     const ten = s.products.slice(0, 10);
     R.chart({ kind: 'bar', title: 'Los 10 productos que más venden', at: [1, rr + 15, 7, rr + 31], cats: { ref: `'Productos'!${cell(pa, 1, 1)}:${cell(pa + ten.length - 1, 1, 1)}`, v: ten.map(p => p.name) }, vals: { ref: `'Productos'!${cell(pa, 4, 1)}:${cell(pa + ten.length - 1, 4, 1)}`, v: ten.map(p => p.amount) }, color: FUEGO });
-    R.chart({ kind: 'col', title: 'Venta promedio por día de la semana', at: [7, rr + 15, 13, rr + 31], cats: { ref: `'Días y horas'!${cell(dq + 2, 1, 1)}:${cell(dq + 7, 1, 1)}`, v: open.map(w => DAYS[w]) }, vals: { ref: `'Días y horas'!${cell(dq + 2, 4, 1)}:${cell(dq + 7, 4, 1)}`, v: avg.map(x => Math.round(x[1])) }, color: ROJO });
+    R.chart({ kind: 'col', title: 'Venta promedio por día de la semana', at: [7, rr + 15, 13, rr + 31], cats: { ref: `'Días y horas'!${cell(dq + 2, 1, 1)}:${cell(dq + 2 + last, 1, 1)}`, v: open.map(w => DAYS[w]) }, vals: { ref: `'Días y horas'!${cell(dq + 2, 4, 1)}:${cell(dq + 2 + last, 4, 1)}`, v: avg.map(x => Math.round(x[1])) }, color: ROJO });
   }
   rr = chartA + 32;
   R.merge(rr, 1, rr, 5, 'Por dónde llegaron los pedidos', HL).merge(rr, 7, rr, 12, 'Cómo pagaron', HL);

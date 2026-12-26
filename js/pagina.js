@@ -82,21 +82,33 @@ dlg.addEventListener('click',e=>{if(e.target===dlg)dlg.close();});
 $('send').addEventListener('click',e=>{if(!count())e.preventDefault();});
 $('clear').onclick=()=>{cart={};paint();};
 
-/* Horario en hora de Querétaro */
-const DAYS=['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'];
-let now;
-try{const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/Mexico_City',weekday:'short',hour:'numeric',minute:'numeric',hourCycle:'h23'}).formatToParts(new Date()).map(x=>[x.type,x.value]));now={d:['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].indexOf(p.weekday),m:(+p.hour%24)*60+(+p.minute)};}
-catch(e){const d=new Date();now={d:d.getDay(),m:d.getHours()*60+d.getMinutes()};}
-const openDay=d=>d!==1,O=900,C=1320;
-$('hours').innerHTML=[2,3,4,5,6,0,1].map(d=>`<tr class="${d===now.d?'today':''} ${openDay(d)?'':'off'}"><td>${DAYS[d]}</td><td>${openDay(d)?'3:00 PM – 10:00 PM':'Cerrado por descanso'}</td></tr>`).join('');
-const st=$('status'),sl=st.querySelector('span');
-if(now.d>=0){
-  const isOpen=openDay(now.d)&&now.m>=O&&now.m<C;
-  st.classList.toggle('open',isOpen);
-  if(isOpen)sl.textContent='Abierto ahora · hasta 10 PM';
-  else if(openDay(now.d)&&now.m<O)sl.textContent='Hoy abrimos a las 3 PM';
-  else{let n=(now.d+1)%7;if(!openDay(n))n=(n+1)%7;sl.textContent=n===(now.d+1)%7?'Mañana abrimos a las 3 PM':'Abrimos el '+DAYS[n].toLowerCase()+' a las 3 PM';}
+/* Horario en hora de Querétaro. El dueño lo cambia en su comanda (Dueño, Horario); si no hay conexión se usa este. */
+const DAYS=['Domingo','Lunes','Martes','Miércoles','Jueves','Viernes','Sábado'],SCHEDULE='https://xuxos-comanda.bot-capacitacion-tecnica.workers.dev/api/horario';
+const MONTHS=['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'];
+let hoursNow={groups:null,notices:[],days:null};
+const localNow=()=>{let day,m;
+  try{const p=Object.fromEntries(new Intl.DateTimeFormat('en-US',{timeZone:'America/Mexico_City',year:'numeric',month:'2-digit',day:'2-digit',hour:'numeric',minute:'numeric',hourCycle:'h23'}).formatToParts(new Date()).map(x=>[x.type,x.value]));day=`${p.year}-${p.month}-${p.day}`;m=(+p.hour%24)*60+(+p.minute);}
+  catch(e){const d=new Date(Date.now()-216e5);day=d.toISOString().slice(0,10);m=d.getUTCHours()*60+d.getUTCMinutes();}
+  return {day,m};};
+const weekday=d=>new Date(d+'T00:00:00Z').getUTCDay(),plus=(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+n*864e5).toISOString().slice(0,10);
+const mins=t=>+t.slice(0,2)*60+(+t.slice(3)),clock=t=>{const h=+t.slice(0,2),m=t.slice(3);return `${h%12||12}${m==='00'?'':':'+m} ${h%24<12?'AM':'PM'}`;},at=t=>(/^(01|13):/.test(t)?'a la ':'a las ')+clock(t);
+const WEEK=[0,1,2,3,4,5,6].map(d=>d===1?null:['15:00','22:00']);
+const hoursOn=d=>{const x=hoursNow.days&&hoursNow.days.find(y=>y[0]===d);return x?x[1]:(hoursNow.week||WEEK)[weekday(d)];};
+function paintHours(){
+  const {day,m}=localNow(),week=hoursNow.week||WEEK,today=hoursOn(day),st=$('status'),sl=st.querySelector('span');
+  $('hours').innerHTML=[1,2,3,4,5,6,0].map(d=>`<tr class="${d===weekday(day)?'today':''} ${week[d]?'':'off'}"><td>${DAYS[d]}</td><td>${week[d]?clock(week[d][0])+' a '+clock(week[d][1]):'Cerrado'}</td></tr>`).join('');
+  const open=today&&m>=mins(today[0])&&m<mins(today[1]);st.classList.toggle('open',!!open);
+  if(open)sl.textContent='Abierto ahora · hasta '+clock(today[1]);
+  else if(today&&m<mins(today[0]))sl.textContent='Hoy abrimos '+at(today[0]);
+  else{let i=1;while(i<100&&!hoursOn(plus(day,i)))i++;const n=plus(day,i),h=hoursOn(n);
+    sl.textContent=h?(i===1?'Mañana abrimos ':i<7?`Abrimos el ${DAYS[weekday(n)].toLowerCase()} `:`Abrimos el ${+n.slice(8)} de ${MONTHS[+n.slice(5,7)-1]} `)+at(h[0]):'Cerrado por ahora';}
+  if(hoursNow.groups)$('horas').textContent=hoursNow.groups.filter(g=>g.open).map(g=>g.days+', '+g.hours).join(' · ');
+  $('avisos').hidden=!hoursNow.notices.length;
+  $('avisos').replaceChildren(...hoursNow.notices.map(n=>{const p=document.createElement('p'),b=document.createElement('b');b.textContent=n.title;if(n.title)p.append(b,' ');p.append(n.msg);return p;}));
 }
+const readHours=()=>fetch(SCHEDULE,{credentials:'omit'}).then(r=>r.ok?r.json():Promise.reject()).then(x=>{hoursNow=x;paintHours();}).catch(()=>{});
+paintHours();readHours();setInterval(()=>{if(!document.hidden)paintHours();},6e4);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)readHours();});
 $('yr').textContent=new Date().getFullYear();
 
 /* Aparecer al hacer scroll */

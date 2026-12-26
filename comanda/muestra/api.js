@@ -1,5 +1,6 @@
 // Muestra sin servidor: ventas inventadas, siempre iguales, en memoria. Fecha fija: viernes 18 de diciembre de 2026.
 import { PRICE, isDay, addDays, daysIn, before, total, dow, isOpen, span, period, priceOn, promoOn, report, impact } from './core.js';
+import { setHours, getSchedule, changeWeek, wrongWeek, wrongSpecial } from './horario.js';
 export const DEMO = true;
 const T0 = Date.now(), BASE = Date.UTC(2026, 11, 19, 2, 12), TODAY = '2026-12-18';
 const now = () => { const ms = BASE + Date.now() - T0; return { day: TODAY, hour: 20.2 + (Date.now() - T0) / 36e5, ms }; };
@@ -55,7 +56,7 @@ export async function call(method, path, b) {
   if (key === 'POST login') { me = b.username === 'dueno' ? { name: 'Dueño', role: 'dueno' } : { name: 'Parrilla', role: 'equipo' }; return { me }; }
   if (!me) throw Object.assign(new Error('Inicia sesión.'), { status: 401 });
   if (key === 'POST logout') { me = null; return {}; }
-  if (key === 'GET state') return structuredClone({ me, now: now(), promos: promos.filter(p => p.start <= TODAY && p.end >= TODAY), tickets: tickets.sort((x, y) => x.due_at - y.due_at) });
+  if (key === 'GET state') return structuredClone({ me, now: now(), hours: getSchedule(), promos: promos.filter(p => p.start <= TODAY && p.end >= TODAY), tickets: tickets.sort((x, y) => x.due_at - y.due_at) });
   if (key === 'POST orders') return { id: push(b.who, b.source, b.items, b.mins ?? 15) };
   if (key === 'PATCH orders') {
     if (b.done) { t.done = b.done; return {}; }
@@ -76,6 +77,9 @@ export async function call(method, path, b) {
     const all = rows(), cut = l => l.filter(x => x.day >= a && x.day <= z), [pa, pb] = before(a, z), w = inside(pa, pb), src = {}; for (const s of p) { const g = src[s.t?.source ?? 'Mesa'] ??= { source: s.t?.source ?? 'Mesa', orders: 0, total: 0 }; g.orders++; g.total += s.total; }
     return { from: a, to: z, now: now(), by: me.name, demo: true, goal, costs, days: cut(all.days).map(d => { const l = sales.filter(s => s.day === d.day); return { ...d, efectivo: sum(l, 'efectivo'), tarjeta: sum(l, 'tarjeta'), transferencia: sum(l, 'transferencia') }; }), items: cut(all.items), hours: cut(all.hours), sources: Object.values(src).sort((x, y) => y.total - x.total), cancelled: { n: off.length, total: total(off, 'total') }, cash: Object.entries(cash).filter(([d]) => d >= a && d <= z).sort().map(([day, c]) => ({ day, ...c, sales: cashOf(day) })), promos: promos.filter(x => x.start <= z && x.end >= a).map(x => ({ ...x, impact: impact(x, { ...all, costs }, TODAY) })), prev: { from: pa, to: pb, orders: w.length, total: total(w, 'total'), full: sales[0].day <= pa } };
   }
+  if (key === 'PUT horario') { const bad = wrongWeek(b.week); if (bad) no(bad); setHours({ ...getSchedule(), ...changeWeek(b.week, TODAY) }); return {}; }
+  if (key === 'POST especial') { const s = { ...b, id: Date.now() }, bad = wrongSpecial(s, TODAY, isDay); if (bad) no(bad); setHours({ ...getSchedule(), special: [...getSchedule().special, s] }); return {}; }
+  if (key === 'DELETE especial') { setHours({ ...getSchedule(), special: getSchedule().special.filter(s => s.id !== id) }); return {}; }
   if (key === 'PUT goal') { goal = b.goal; return {}; }
   if (key === 'GET promos') return { promos: promos.map(p => ({ ...p, impact: impact(p, { ...rows(), costs }, TODAY) })), costs };
   if (key === 'POST promos') { if (!b.name.trim()) no('Ponle nombre a la promoción.'); if (!(b.price > 0 && b.price < PRICE[b.product])) no('El precio de promoción debe ser menor al normal.'); if (!b.dows.length) no('Elige al menos un día.'); if (!b.start || !b.end || b.start > b.end) no('Revisa las fechas.'); promos.unshift({ ...b, id: Date.now() }); return {}; }
