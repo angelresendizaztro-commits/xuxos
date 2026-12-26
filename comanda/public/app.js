@@ -14,19 +14,23 @@ let me = null, now = null, skew = 0, promos = [], tickets = [], view = 'pedir', 
 let cat = 'Tacos', type = 'Mesa', cart = [], edit = null, ref = null, sending = false; // cart: renglones { name, qty, note }
 let range = 'semana', date = null, by = 'qty', rep = null, paying = 0, cutA = null, cutB = null, cutData = null, cashDay = null, box = null, undo = null, timer = 0;
 
+/* Mostrar u ocultar lo escrito en una contraseña */
+function reveal(b, on) { $(b.dataset.show).type = on ? 'text' : 'password'; b.textContent = on ? 'Ocultar' : 'Mostrar'; b.setAttribute('aria-pressed', on); b.setAttribute('aria-label', on ? 'Ocultar contraseña' : 'Mostrar contraseña'); }
+document.addEventListener('click', e => { const b = e.target.closest('[data-show]'); if (b) reveal(b, $(b.dataset.show).type === 'password'); });
+
 /* Entrar y salir */
 const first = location.hash === '#instalar' && !DEMO;
 $('first').hidden = !first;
 if (first) { $('ln').textContent = 'Crea la cuenta del dueño. Solo se hace una vez.'; $('lp').autocomplete = 'new-password'; $('lgo').textContent = 'Crear cuenta'; }
 if (DEMO) {
   $('ln').textContent = 'Muestra con ventas de ejemplo. Elige cómo entrar:';
-  for (const el of $('lf').querySelectorAll('label, #lgo')) el.hidden = true;
+  for (const el of $('lf').querySelectorAll('label, .pw, #lgo')) el.hidden = true;
   $('le').insertAdjacentHTML('beforebegin', '<div id="demo"><button type="button" class="go" data-u="dueno">Entrar como dueño</button><button type="button" class="ghost" data-u="parrilla">Entrar como equipo</button></div><p class="note">En la versión real, cada persona escribe su usuario y contraseña.</p>');
   $('demo').onclick = e => { const u = e.target.dataset.u; if (u) enter('login', { username: u, pass: '' }); };
 }
 async function enter(path, body) {
   $('le').textContent = ''; $('lgo').disabled = true;
-  try { me = (await call('POST', path, body)).me; $('lp').value = ''; $('fc').value = ''; if (first) history.replaceState(null, '', location.pathname); await start(); }
+  try { me = (await call('POST', path, body)).me; $('lp').value = ''; $('fc').value = ''; reveal(document.querySelector('[data-show=lp]'), false); if (first) history.replaceState(null, '', location.pathname); await start(); }
   catch (e) { $('le').textContent = e.message; }
   $('lgo').disabled = false;
 }
@@ -304,10 +308,10 @@ function drawSettings({ users: list, costs, goal, demo }) {
   <form id="kf">${Object.entries(MENU).map(([c, l]) => `<details ${c === 'Tacos' ? 'open' : ''}><summary>${c} (${l.filter(([n]) => costs[n] != null).length} de ${l.length})</summary><div class="kost">${l.map(([n, p]) => `<label><span>${n}<small>Se vende en ${money(p)}</small></span><input data-k="${n}" inputmode="decimal" maxlength="8" value="${costs[n] ?? ''}"></label>`).join('')}</div></details>`).join('')}<p class="err" role="alert"></p><button class="go">Guardar costos</button></form>
   <h2>Quién puede entrar</h2><p class="note">El equipo ve Tomar pedido y Parrilla. El dueño ve todo.</p><div style="margin-top:16px">
   ${list.map(u => `<div class="usr ${u.active ? '' : 'off'}"><div><b>${esc(u.name)}</b><small>${esc(u.username)} · ${u.role === 'dueno' ? 'Dueño' : 'Equipo'}${u.active ? '' : ' · Sin acceso'}</small></div><button type="button" class="ghost" data-pw="${u.id}" data-name="${esc(u.name)}">Cambiar contraseña</button>${u.me ? '' : `<button type="button" class="ghost" data-off="${u.id}" data-on="${u.active ? 0 : 1}">${u.active ? 'Quitar acceso' : 'Dar acceso'}</button>`}</div>`).join('')}</div>
-  <form class="box" id="pwf" hidden><label><span id="pwn"></span><input id="pw" type="password" minlength="10" maxlength="100" autocomplete="new-password" required></label><p class="err" role="alert"></p><button class="go">Guardar contraseña</button></form>
+  <form class="box" id="pwf" hidden><div class="pw"><label><span id="pwn"></span><input id="pw" type="password" minlength="10" maxlength="100" autocomplete="new-password" required></label><button type="button" class="eye" data-show="pw" aria-pressed="false" aria-label="Mostrar contraseña">Mostrar</button></div><p class="err" role="alert"></p><button class="go">Guardar contraseña</button></form>
   <h2>Nuevo usuario</h2>
   <form class="box" id="uf"><label>Nombre<input id="un" maxlength="40" autocomplete="off" required></label><label>Usuario<input id="uu" maxlength="30" autocapitalize="none" autocomplete="off" required></label>
-    <label>Contraseña, 10 letras o más<input id="uw" type="password" minlength="10" maxlength="100" autocomplete="new-password" required></label>
+    <div class="pw"><label>Contraseña, 10 letras o más<input id="uw" type="password" minlength="10" maxlength="100" autocomplete="new-password" required></label><button type="button" class="eye" data-show="uw" aria-pressed="false" aria-label="Mostrar contraseña">Mostrar</button></div>
     <label>Acceso<select id="ur"><option value="equipo">Equipo: pedidos y parrilla</option><option value="dueno">Dueño: todo</option></select></label><p class="err" role="alert"></p><button class="go">Crear usuario</button></form>
   ${demo ? `<h2>Empezar con ventas reales</h2><p class="note">Ahora ves ventas de ejemplo. Bórralas antes de vender de verdad, para que no se mezclen.</p>
   <button type="button" class="ghost" id="wipe" style="margin-top:14px">Borrar datos de ejemplo</button>
