@@ -25,11 +25,18 @@ assert.ok(pages > 1); assert.equal(new Set(rows.map(o => o.id)).size, rows.lengt
 assert.equal(sum, add(paid, o => o.total)); assert.equal(sum, add(paid, o => add(o.items, i => i[2] * i[3]))); assert.equal(sum, add(e.items, i => i.amount)); assert.equal(sum, add(e.days, d => d.efectivo + d.tarjeta + d.transferencia));
 if (process.env.GUARDAR) (await import('node:fs')).writeFileSync(process.env.GUARDAR, JSON.stringify({ e, rows }));
 console.log('Excel', rows.length, 'pedidos,', sum);
+// Gastos de ejemplo: cuatro semanas, una sola vez aunque abran varios a la vez, y cuadran con lo vendido
+{
+  const [g] = await Promise.all([ow('GET', 'gastos'), ow('GET', 'gastos'), ow('GET', 'gastos')]), p = await ow('GET', 'gastos?week=' + back((new Date(today).getUTCDay() + 6) % 7 + 7));
+  assert.equal(g.lines.length, 12); assert.equal(p.lines.length, 12); assert.equal(g.weeks, 4); assert.ok(p.lines.every(l => l.paid > 0)); assert.ok(g.lines.some(l => l.paid === null)); assert.ok(g.lines.every(l => l.unit !== 'kg' || l.grp !== 'Carnes' || !g.need[l.name].kg || l.qty === g.need[l.name].kg));
+  console.log('Gastos', add(g.lines, l => l.qty * l.price), 'de', g.budget, g.lines.filter(l => l.grp === 'Carnes').map(l => l.name + ' ' + l.qty).join(', '), 'semana pasada', add(p.lines, l => l.paid), 'venta', p.sold);
+}
 // Borrar: solo el dueño, con confirmación; quedan usuarios y costos corregidos
 await eq('POST', 'orders', { ref: crypto.randomUUID(), who: '9', source: 'Mesa', mins: 5, items: [{ name: 'Asada', qty: 1, note: '' }] }, 201);
 await ow('PUT', 'costs', { costs: { Asada: 20.5 } }); assert.equal((await ow('GET', 'costs')).demo.own, 1);
 await eq('DELETE', 'demo', { confirm: true }, 403); await ow('DELETE', 'demo', {}, 400); await ow('DELETE', 'demo', { confirm: true });
 const z = await ow('GET', 'state'); assert.equal(z.demo, false); assert.equal(z.tickets.length, 0);
+{ const g = await ow('GET', 'gastos'); assert.equal(g.lines.length + g.prev.length, 0); assert.equal(g.budget, null); assert.deepEqual(g.raw, {}); }
 const k = await ow('GET', 'costs'); assert.deepEqual(k.costs, { Asada: 20.5 }); assert.equal(k.demo, null);
 assert.equal((await ow('GET', 'report?range=mes&date=' + today)).sold, 0); assert.equal((await ow('GET', 'promos')).promos.length, 0); assert.equal((await ow('GET', 'users')).users.length, 2);
 // Ya con ventas reales, nadie las puede borrar por aquí

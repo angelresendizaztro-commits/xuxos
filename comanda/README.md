@@ -29,12 +29,18 @@ Dueño > Horario. Cambia la hora de abrir y cerrar de cada día y agrega excepci
 - Ganancia = venta - costo de preparar. Usa el costo capturado hoy, también para fechas pasadas, y no resta renta, sueldos ni gastos.
 - Una base anterior al corte de caja se actualiza con `migracion-caja.sql`.
 - Una base anterior a los agregados se actualiza con `migracion-agregados.sql`, antes de publicar el código.
+- Una base anterior a la pestaña Gastos se actualiza con `migracion-gastos.sql`, antes de publicar el código.
 
 ## Cambiar pedidos y agregar a tickets pagados
 
 - Un pedido sin cobrar se cambia en el mismo renglón de `orders` (`PUT /api/orders/:id`). `rev` cuenta sus cambios: si dos celulares lo cambian a la vez, solo entra uno y el otro ve la versión nueva. `news` le dice a la parrilla qué se agregó y qué ya no va. Lo que ya estaba conserva su precio.
 - Un ticket cobrado nunca se modifica. Lo que se le agrega es otro pedido con `parent` = folio del ticket, que se cobra aparte. En pantalla se ven juntos: ya pagado y falta por pagar. Así no cambian la caja, las ventas ni el Excel de lo ya cobrado. En las cuentas, los dos son un solo pedido del día.
 - Solo se agrega a tickets pagados el mismo día. Con un agregado, el cobro del ticket ya no se puede deshacer.
+
+## Gastos de la semana
+
+- `budgets` guarda el presupuesto de cada semana (lunes) y `spend` la lista: tipo, producto, cantidad, precio calculado y lo que de verdad se pagó (`paid`). Solo el dueño los ve. No cambian la caja, las ventas ni la ganancia.
+- `public/gastos.js` tiene las cuentas y `public/gastos-pantalla.js` el dibujo. Los kilos sugeridos salen de lo vendido en las 4 semanas completas anteriores por los gramos crudos que escribe el dueño, redondeados al medio kilo de arriba. No cuentan hamburguesas ni el Jalapeño XuxoSpecial, porque falta que XUXO'S diga cuánta carne llevan.
 
 ## Datos de ejemplo
 

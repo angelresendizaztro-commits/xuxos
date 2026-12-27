@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setHours, getSchedule, changeWeek, isOpen, publicHours } from '../public/horario.js';
+import { meatNeed, listTotal, spentOf, risesOf, copyOf } from '../public/gastos.js';
 import { period, previous, report, impact, priceOn, move, amend } from '../public/core.js';
 const base = { goal: 6000, items: [], hours: [] };
 test('la semana va de lunes a domingo, también en domingo y cambio de año', () => {
@@ -49,4 +50,11 @@ test('cambiar un pedido conserva precios y marca lo nuevo y lo que ya no va', ()
   assert.deepEqual(b.news, { add: [['Refresco', '', 1]], gone: [] });
   const ready = { ...t, status: 'listo', done: [] }, less = amend(ready, [L('Pastor', 1)], price), more = amend(ready, [L('Pastor', 2), L('Refresco', 2)], price);
   assert.equal(less.status, 'listo'); assert.deepEqual(less.news, { add: [], gone: [] }); assert.equal(more.status, 'pendiente'); assert.ok(more.back); assert.deepEqual(more.done, [1]);
+});
+test('gastos: kilos según lo vendido, totales y precios que cambian', () => {
+  const n = meatNeed([{ name: 'Arrachera', qty: 160 }, { name: 'Pastor ½ kg', qty: 8 }, { name: 'Asada', qty: 4 }], 4, { Arrachera: { taco: 80 }, Pastor: { taco: 80, kilo: 1350 } });
+  assert.deepEqual(n.Arrachera, { tacos: 40, kilos: 0, kg: 3.5 }); assert.deepEqual(n.Pastor, { tacos: 0, kilos: 1, kg: 1.5 }); assert.equal(n.Asada.kg, null); assert.equal(n.Bistec.kg, null);
+  const L = (id, name, unit, qty, price, paid = null) => ({ id, grp: 'Carnes', name, unit, qty, price, paid }), list = [L(1, 'Arrachera', 'kg', 3.5, 268), L(2, 'Verdura', 'total', 1, 300, 280)];
+  assert.equal(listTotal(list), 938 + 280); assert.equal(spentOf(list), 280); assert.deepEqual(risesOf(list, [L(9, 'Arrachera', 'kg', 4, 250, 1016)]), { 1: 14 });
+  assert.deepEqual(copyOf([L(9, 'Arrachera', 'kg', 4, 250, 1016)]), [{ grp: 'Carnes', name: 'Arrachera', unit: 'kg', qty: 4, price: 254 }]);
 });

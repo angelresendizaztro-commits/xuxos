@@ -14,7 +14,7 @@ await is(ow('POST', 'users', { username: 'cocina', name: 'Cocina', role: 'equipo
 await is(ow('POST', 'users', { username: 'cocina', name: 'Cocina', role: 'equipo', pass: P }), 409);
 await is(eq('POST', 'login', { username: 'cocina', pass: P }), 200);
 // El equipo no entra a nada del dueño
-for (const [m, p, b] of [['GET', 'report?range=semana'], ['GET', 'export?from=2026-12-01&to=2026-12-02'], ['GET', 'rows?from=2026-12-01&to=2026-12-02'], ['PUT', 'goal', { goal: 1000 }], ['GET', 'cash'], ['PUT', 'cash', {}], ['GET', 'costs'], ['PUT', 'costs', {}], ['GET', 'promos'], ['POST', 'promos', {}], ['PATCH', 'promos/1', {}], ['GET', 'users'], ['POST', 'users', {}], ['PATCH', 'users/1', { active: false }]]) await is(eq(m, p, b), 403);
+for (const [m, p, b] of [['GET', 'report?range=semana'], ['GET', 'export?from=2026-12-01&to=2026-12-02'], ['GET', 'rows?from=2026-12-01&to=2026-12-02'], ['PUT', 'goal', { goal: 1000 }], ['GET', 'cash'], ['PUT', 'cash', {}], ['GET', 'costs'], ['PUT', 'costs', {}], ['GET', 'promos'], ['POST', 'promos', {}], ['PATCH', 'promos/1', {}], ['GET', 'gastos'], ['POST', 'gastos', {}], ['PUT', 'gastos/presupuesto', {}], ['PUT', 'gastos/carne', {}], ['PATCH', 'gastos/1', {}], ['DELETE', 'gastos/1', {}], ['POST', 'gastos/copiar', {}], ['GET', 'users'], ['POST', 'users', {}], ['PATCH', 'users/1', { active: false }]]) await is(eq(m, p, b), 403);
 // Otro sitio no puede mandar cambios
 await is(ow('PUT', 'goal', { goal: 5000 }, { Origin: 'https://malo.example' }), 403);
 await is(ow('PUT', 'goal', { goal: 6000 }), 200); await is(ow('PUT', 'goal', { goal: -1 }), 400);
@@ -83,6 +83,22 @@ await is(ow('PATCH', `promos/${pr.id}`, {}), 200); assert.equal((await is(eq('GE
   assert.equal(e.days[0].total, sold + 212); assert.equal(sum(paid, o => o.total), sold + 212); assert.equal(sum(paid, o => sum(o.items, i => i[2] * i[3])), sold + 212); assert.equal(e.days[0].efectivo, 93); assert.equal(e.days[0].tarjeta, 119); assert.equal(e.days[0].orders, 1); assert.equal(sum(e.sources, s => s.orders), 1); assert.equal(rw.find(o => o.id === c).parent, k.id);
   assert.deepEqual((await is(ow('GET', 'cash'), 200)).sales, { efectivo: 93, tarjeta: 119 });
   const c2 = (await is(more(ref()), 201)).id; assert.equal((await get(c2)).paid.length, 2); await is(eq('PATCH', `orders/${c2}`, { status: 'cancelado', rev: 0 }), 200); // se puede agregar otra vez, y cancelar solo eso
+}
+// Gastos: lista y presupuesto por semana; no mueve ventas ni caja
+{
+  const plus = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10), get = async w => is(ow('GET', 'gastos' + (w ? '?week=' + w : '')), 200), cash0 = await is(ow('GET', 'cash'), 200), rep0 = await rep('semana');
+  let g = await get(); const W = g.week, next = plus(W, 7); assert.equal(new Date(W).getUTCDay(), 1); assert.equal(g.live, true); assert.equal(g.budget, null); assert.equal(g.lines.length, 0); assert.equal(g.sold, rep0.sold);
+  const line = { week: W, grp: 'Carnes', name: 'Arrachera', unit: 'kg', qty: 3.5, price: 268.5 };
+  for (const bad of [{ week: plus(W, 1) }, { week: plus(W, 70) }, { week: 'x' }, { grp: '' }, { name: ' ' }, { name: 'x'.repeat(41) }, { unit: 'litro' }, { unit: 'constructor' }, { qty: 0 }, { qty: '3' }, { qty: -1 }, { price: -1 }, { price: null }, { paid: 'x' }, { unit: 'total', qty: 2 }]) await is(ow('POST', 'gastos', { ...line, ...bad }), 400);
+  await is(ow('POST', 'gastos', line), 200); await is(ow('POST', 'gastos', line), 409); await is(ow('POST', 'gastos', { ...line, grp: 'Limpieza <b>', name: 'Jabón', unit: 'total', qty: 1, price: 120 }), 200);
+  for (const amount of [0, -1, 'x', null]) await is(ow('PUT', 'gastos/presupuesto', { week: W, amount }), 400); await is(ow('PUT', 'gastos/presupuesto', { week: W, amount: 3000 }), 200);
+  g = await get(); const [x, y2] = g.lines; assert.equal(g.budget, 3000); assert.deepEqual([x.qty, x.price, x.paid], [3.5, 268.5, null]); assert.ok(g.groups.includes('Limpieza <b>'));
+  await is(ow('PATCH', `gastos/${x.id}`, { paid: -1 }), 400); await is(ow('PATCH', `gastos/${x.id}`, { paid: 945 }), 200); await is(ow('PATCH', `gastos/${y2.id}`, { ...line, qty: 1 }), 409); await is(ow('PATCH', 'gastos/99999', { paid: 1 }), 409);
+  await is(ow('POST', 'gastos/copiar', { week: next }), 200); await is(ow('POST', 'gastos/copiar', { week: next }), 409); const n = await get(next); assert.equal(n.budget, 3000); assert.deepEqual(n.lines.map(l => [l.name, l.price, l.paid]), [['Arrachera', 270, null], ['Jabón', 120, null]]); assert.equal(n.prev.length, 2);
+  await is(ow('DELETE', `gastos/${y2.id}`, {}), 200); await is(ow('DELETE', `gastos/${y2.id}`, {}), 409); assert.equal((await get()).lines.length, 1);
+  for (const raw of [null, { Otro: { taco: 80 } }, { Asada: { taco: 0 } }, { Asada: { taco: 9000 } }, { Asada: 5 }]) await is(ow('PUT', 'gastos/carne', { raw }), 400);
+  await is(ow('PUT', 'gastos/carne', { raw: { Pastor: { taco: 80 } } }), 200); assert.deepEqual((await get()).raw, { Pastor: { taco: 80 } }); const later = await get(next); assert.equal(later.need.Pastor.kg, null); // la semana en curso todavía no cuenta
+  assert.deepEqual(await is(ow('GET', 'cash'), 200), cash0); assert.deepEqual((await rep('semana')).sold, rep0.sold);
 }
 // Horario: solo el dueño lo cambia; cualquiera lo lee
 {

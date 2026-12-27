@@ -1,5 +1,6 @@
 // Muestra sin servidor: ventas inventadas, siempre iguales, en memoria. Fecha fija: viernes 18 de diciembre de 2026.
 import { PRICE, amend, isDay, addDays, daysIn, before, total, dow, isOpen, span, period, priceOn, promoOn, report, impact } from './core.js';
+import { weekOf, meatNeed, wrongWeekDay, wrongLine, wrongPaid, wrongRaw, cleanLine, copyOf } from './gastos.js';
 import { setHours, getSchedule, changeWeek, wrongWeek, wrongSpecial } from './horario.js';
 export const DEMO = true;
 const T0 = Date.now(), BASE = Date.UTC(2026, 11, 19, 2, 12), TODAY = '2026-12-18';
@@ -34,6 +35,11 @@ sales.forEach((s, i) => { s.pay = HOW[i % 8]; });
 const costs = { 'Jalapeño XuxoSpecial': 31, Tocineta: 22, Arrachera: 27, Asada: 19, Bistec: 18, Pastor: 14, 'Hamburguesa de tocineta': 68, 'Hamburguesa de arrachera': 74, 'Mejora a quesadilla': 6, 'Pastor ½ kg': 98, 'Arrachera ½ kg': 150, 'Cebollitas o nopales': 14, Refresco: 16, Limonada: 11 };
 const cashOf = day => sales.filter(s => s.day === day && s.pay === 'efectivo').reduce((x, s) => x + s.total, 0);
 const cash = Object.fromEntries([['2026-12-17', 0], ['2026-12-16', -50], ['2026-12-15', 0], ['2026-12-13', 12], ['2026-12-12', 0], ['2026-12-11', 0]].map(([d, diff]) => [d, { opening: 500, spent: 120, counted: 380 + cashOf(d) + diff, note: '', closed_at: 1 }]));
+let raw = Object.fromEntries(['Tocineta', 'Arrachera', 'Asada', 'Bistec', 'Pastor', 'Chorizo'].map(m => [m, { taco: 80, kilo: 1350 }])), spendId = 1;
+const WEEK = weekOf(TODAY), budgets = { [WEEK]: 5500, [addDays(WEEK, -7)]: 5500 }, spend = [];
+const needFor = week => { const end = week < WEEK ? week : WEEK, l = sales.filter(s => s.day >= addDays(end, -28) && s.day < end), sum = {}; for (const s of l) for (const [n, q] of s.items) sum[n] = (sum[n] || 0) + q; return [meatNeed(Object.entries(sum).map(([name, qty]) => ({ name, qty })), new Set(l.map(s => weekOf(s.day))).size, raw), new Set(l.map(s => weekOf(s.day))).size]; };
+for (const back of [1, 0]) [['Carnes', 'Arrachera', 'kg', 0, 268], ['Carnes', 'Tocineta', 'kg', 0, 185], ['Carnes', 'Asada', 'kg', 0, 210], ['Carnes', 'Pastor', 'kg', 0, 142], ['Carnes', 'Chorizo', 'kg', 0, 128], ['Verduras', 'Cebolla, cilantro y limón', 'total', 1, 380], ['Verduras', 'Jalapeños y nopales', 'total', 1, 220], ['Tortillas', 'Tortilla de maíz', 'kg', 9, 26], ['Bebidas', 'Refrescos', 'pza', 24, 16], ['Otros', 'Carbón y gas', 'total', 1, 420], ['Otros', 'Servilletas y empaques', 'total', 1, 160]]
+  .forEach(([grp, name, unit, qty, price], i) => { const l = { id: spendId++, week: addDays(WEEK, -7 * back), grp, name, unit, qty: needFor(WEEK)[0][name]?.kg || qty || 1, price: price - (name === 'Arrachera' && back ? 14 : 0) }; spend.push({ ...l, paid: back || i < 4 ? Math.round(l.qty * l.price * (i === (back + 1) ? 1.04 : 1)) : null }); });
 let line = 1;
 const push = (who, source, items, mins, parent = null) => { const list = items.map(i => ({ note: '', price: priceOn(i.name, promos, TODAY), ...i, id: line++ })); tickets.push({ id: next++, parent, rev: 0, news: {}, who, source, due_at: now().ms + mins * 6e4, status: 'pendiente', done: [], items: list, total: total(list.map(i => ({ t: i.qty * i.price })), 't') }); return next - 1; };
 // Los de hoy llevan ticket, para poder agregarles algo
@@ -88,6 +94,16 @@ export async function call(method, path, b) {
   if (key === 'PUT horario') { const bad = wrongWeek(b.week); if (bad) no(bad); setHours({ ...getSchedule(), ...changeWeek(b.week, TODAY) }); return {}; }
   if (key === 'POST especial') { const s = { ...b, id: Date.now() }, bad = wrongSpecial(s, TODAY, isDay); if (bad) no(bad); setHours({ ...getSchedule(), special: [...getSchedule().special, s] }); return {}; }
   if (key === 'DELETE especial') { setHours({ ...getSchedule(), special: getSchedule().special.filter(s => s.id !== id) }); return {}; }
+  if (url.startsWith('gastos')) {
+    const act = url.split('/')[1], bad = x => x && no(x), of = w => spend.filter(l => l.week === w), l = spend.find(x => x.id === id), prev = w => of(Object.keys(Object.groupBy(spend.filter(x => x.week < w), x => x.week)).sort().at(-1));
+    if (method === 'GET') { const week = new URLSearchParams(qs).get('week') || WEEK; bad(wrongWeekDay(week, TODAY)); const [need, weeks] = needFor(week); return structuredClone({ week, live: week === WEEK, budget: budgets[week] ?? null, lines: of(week), prev: prev(week), sold: sales.filter(s => weekOf(s.day) === week).reduce((x, s) => x + s.total, 0), groups: [...new Set(spend.map(x => x.grp))], need, weeks, raw }); }
+    if (act === 'carne') { bad(wrongRaw(b.raw)); raw = b.raw; return {}; }
+    if (id) { if (!l) no('Ese gasto ya no está en la lista.'); if (method === 'DELETE') spend.splice(spend.indexOf(l), 1); else if (b.paid !== undefined) { bad(wrongPaid(b.paid)); l.paid = b.paid; } else { bad(wrongLine(b)); Object.assign(l, cleanLine(b)); } return {}; }
+    bad(wrongWeekDay(b.week, TODAY));
+    if (act === 'presupuesto') { if (!(b.amount >= 1)) no('Escribe un presupuesto válido.'); budgets[b.week] = b.amount; return {}; }
+    if (act === 'copiar') { for (const x of copyOf(prev(b.week))) spend.push({ ...x, id: spendId++, week: b.week, paid: null }); budgets[b.week] ??= budgets[WEEK]; return {}; }
+    bad(wrongLine(b)); const c = cleanLine(b); if (of(b.week).some(x => x.grp === c.grp && x.name === c.name)) no(`${c.name} ya está en la lista.`); spend.push({ ...c, id: spendId++, week: b.week, paid: b.paid ?? null }); return {};
+  }
   if (key === 'PUT goal') { goal = b.goal; return {}; }
   if (key === 'GET promos') return { promos: promos.map(p => ({ ...p, impact: impact(p, { ...rows(), costs }, TODAY) })), costs };
   if (key === 'POST promos') { if (!b.name.trim()) no('Ponle nombre a la promoción.'); if (!(b.price > 0 && b.price < PRICE[b.product])) no('El precio de promoción debe ser menor al normal.'); if (!b.dows.length) no('Elige al menos un día.'); if (!b.start || !b.end || b.start > b.end) no('Revisa las fechas.'); promos.unshift({ ...b, id: Date.now() }); return {}; }

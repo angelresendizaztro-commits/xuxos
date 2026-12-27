@@ -1,5 +1,7 @@
 import { DAYS, MENU, PRICE, WITHOUT, CATEGORY, NOTE_MAX, PAY, priceOn, lineKey, move, period, shortDay, addDays, daysIn, rangeText } from './core.js';
 import { setHours, getSchedule, noticeOf, rangeOf, timeText, KINDS, MSG_MAX, AHEAD } from './horario.js';
+import { weekOf } from './gastos.js';
+import { spendHtml, HOWTO } from './gastos-pantalla.js';
 import { call, DEMO } from './api.js';
 
 const $ = id => document.getElementById(id);
@@ -15,6 +17,7 @@ let me = null, now = null, skew = 0, promos = [], tickets = [], view = 'pedir', 
 let cat = 'Tacos', type = 'Mesa', cart = [], edit = null, ref = null, sending = false; // cart: renglones { name, qty, note }
 let target = null, stash = null, paid = null; // target: el pedido que se está cambiando, o el ticket pagado al que se agrega; stash: lo que estaba sin mandar; paid: pagados hoy, si se están viendo
 let range = 'semana', date = null, by = 'qty', rep = null, paying = 0, cutA = null, cutB = null, cutData = null, cashDay = null, box = null, undo = null, timer = 0;
+let spendWeek = null, spend = null, gopen = null; // Gastos: semana, datos y qué renglón está abierto
 
 /* Mostrar u ocultar lo escrito en una contraseña */
 function reveal(b, on) { $(b.dataset.show).type = on ? 'text' : 'password'; b.textContent = on ? 'Ocultar' : 'Mostrar'; b.setAttribute('aria-pressed', on); b.setAttribute('aria-label', on ? 'Ocultar contraseña' : 'Mostrar contraseña'); }
@@ -38,7 +41,7 @@ async function enter(path, body) {
 }
 $('lf').onsubmit = e => { e.preventDefault(); if (DEMO) return; const b = { username: $('lu').value, pass: $('lp').value }; first ? enter('setup', { ...b, name: $('fn').value, code: $('fc').value }) : enter('login', b); };
 $('exit').onclick = async () => { try { await call('POST', 'logout', {}); } catch (e) { return toast(e.message); } out(); };
-function out() { me = null; cutA = cutB = cutData = null; $('sample').hidden = true; rep = null; tickets = []; cart = []; edit = target = stash = paid = null; known.clear(); $('paid').innerHTML = ''; $('paid').hidden = true; $('own').innerHTML = ''; $('tickets').innerHTML = ''; $('login').hidden = false; for (const i of ['nav', 'app', 'exit']) $(i).hidden = true; $('when').textContent = ''; $('toast').classList.remove('on'); }
+function out() { me = null; cutA = cutB = cutData = spendWeek = spend = gopen = null; $('sample').hidden = true; rep = null; tickets = []; cart = []; edit = target = stash = paid = null; known.clear(); $('paid').innerHTML = ''; $('paid').hidden = true; $('own').innerHTML = ''; $('tickets').innerHTML = ''; $('login').hidden = false; for (const i of ['nav', 'app', 'exit']) $(i).hidden = true; $('when').textContent = ''; $('toast').classList.remove('on'); }
 async function start() {
   await load(); if (!me) return;
   $('login').hidden = true; for (const i of ['nav', 'app', 'exit']) $(i).hidden = false;
@@ -207,13 +210,13 @@ $('tickets').onclick = e => {
 /* Dueño */
 $('sub').onclick = e => { const b = e.target.closest('button'); if (b) { sub = b.dataset.s; drawOwner(); } };
 async function drawOwner() {
-  $('sub').innerHTML = seg([['ventas', 'Ventas'], ['excel', 'Excel'], ['caja', 'Caja'], ['promos', 'Promociones'], ['horario', 'Horario'], ['ajustes', 'Ajustes']], sub, 's');
+  $('sub').innerHTML = seg([['ventas', 'Ventas'], ['excel', 'Excel'], ['caja', 'Caja'], ['gastos', 'Gastos'], ['promos', 'Promociones'], ['horario', 'Horario'], ['ajustes', 'Ajustes']], sub, 's');
   const s = sub;
   try {
-    const get = { excel: () => { cutA ||= period('mes', now.day)[0]; cutB ||= now.day; return call('GET', `export?from=${cutA}&to=${cutB}`); }, ventas: () => call('GET', `report?range=${range}&date=${date}`), caja: () => call('GET', 'cash?day=' + (cashDay || now.day)), promos: () => call('GET', 'promos'), horario: load, ajustes: async () => ({ ...await call('GET', 'costs'), ...await call('GET', 'users'), ...await call('GET', 'respaldo') }) };
+    const get = { excel: () => { cutA ||= period('mes', now.day)[0]; cutB ||= now.day; return call('GET', `export?from=${cutA}&to=${cutB}`); }, ventas: () => call('GET', `report?range=${range}&date=${date}`), caja: () => call('GET', 'cash?day=' + (cashDay || now.day)), gastos: () => call('GET', 'gastos?week=' + (spendWeek ||= weekOf(now.day))), promos: () => call('GET', 'promos'), horario: load, ajustes: async () => ({ ...await call('GET', 'costs'), ...await call('GET', 'users'), ...await call('GET', 'respaldo') }) };
     const data = await get[s]();
     if (s !== sub || !me) return;
-    if (s === 'ventas') { rep = data; drawSales(); } else if (s === 'excel') { cutData = data; await drawCut(); } else if (s === 'caja') { box = data; drawCash(); } else if (s === 'promos') drawPromos(data); else if (s === 'horario') drawHours(); else drawSettings(data);
+    if (s === 'ventas') { rep = data; drawSales(); } else if (s === 'excel') { cutData = data; await drawCut(); } else if (s === 'caja') { box = data; drawCash(); } else if (s === 'gastos') { spend = data; drawSpend(); } else if (s === 'promos') drawPromos(data); else if (s === 'horario') drawHours(); else drawSettings(data);
   } catch (e) { fail(e); }
 }
 const TACO = `<path d="M14 52A40 42 0 0 1 95 44L90 56H14Z" fill="#a85f14"/><path d="M5 46Q3 36 12 33 10 22 21 21 22 10 33 12 39 1 49 7 60 0 67 9 79 8 80 19 91 21 89 32 97 37 92 47Z" fill="#3f8f3a"/><path d="M12 44Q16 24 34 20 50 12 66 20 82 25 86 44Z" fill="#6b3014"/><g fill="#c9283c"><circle cx="24" cy="27" r="6"/><circle cx="46" cy="15" r="6.5"/><circle cx="71" cy="21" r="6"/></g><g fill="#fff"><circle cx="35" cy="21" r="3"/><circle cx="59" cy="16" r="3"/><circle cx="80" cy="32" r="3"/></g><path d="M4 56Q8 27 48 27 88 27 92 56 92 60 88 60H8Q4 60 4 56Z" fill="#fff3d6" stroke="#17120a" stroke-width="3"/><g fill="#d99a3d"><circle cx="28" cy="43" r="3"/><circle cx="50" cy="36" r="3.5"/><circle cx="68" cy="48" r="3"/><circle cx="44" cy="51" r="2.5"/></g>`;
@@ -257,6 +260,8 @@ $('own').onclick = async e => {
   else if (b.dataset.cut) { [cutA, cutB] = b.dataset.cut.split('|'); drawOwner(); }
   else if (b.id === 'xls') download(b);
   else if (b.dataset.cd) { cashDay = addDays(box.day, +b.dataset.cd); drawOwner(); }
+  else if (b.dataset.gw) { spendWeek = addDays(spend.week, +b.dataset.gw); gopen = null; drawOwner(); }
+  else if (b.dataset.g) spendTap(b);
   else if (b.dataset.b) { by = b.dataset.b; drawSales(); }
   else if (b.dataset.end) { try { await call('PATCH', 'promos/' + b.dataset.end, {}); toast('La promoción terminó'); await load(); drawOwner(); drawOrder(); } catch (x) { fail(x); } }
   else if (b.dataset.hx) { b.disabled = true; try { await call('DELETE', 'especial/' + b.dataset.hx, {}); toast('Excepción quitada'); drawOwner(); } catch (x) { b.disabled = false; fail(x); } }
@@ -270,6 +275,13 @@ $('own').onsubmit = async e => {
   e.preventDefault(); const f = e.target, err = f.querySelector('.err');
   try {
     if (f.id === 'cf') { const v = cashForm(); if (Object.values(v).some(x => x === null)) { err.textContent = 'Escribe las tres cantidades. Si no hubo, pon 0.'; return; } await call('PUT', 'cash', { day: box.day, ...v, note: $('cn').value }); toast('Corte guardado'); }
+    if (f.id === 'bf') { const v = read($('bud').value); if (!v) { err.textContent = 'Escribe cuánto puedes gastar.'; return; } await call('PUT', 'gastos/presupuesto', { week: spend.week, amount: v }); toast('Presupuesto guardado'); }
+    if (f.classList.contains('line')) {
+      const l = lineOf(f), id = f.dataset.line; if (!l.qty || l.price === null) { err.textContent = !l.qty ? 'Escribe cuánto vas a comprar.' : 'Escribe cuánto cuesta.'; return; }
+      await (id ? call('PATCH', 'gastos/' + id, l) : call('POST', 'gastos', { ...l, week: spend.week })); gopen = null; toast(id ? 'Cambio guardado' : `${l.name} ya está en la lista`);
+    }
+    if (f.classList.contains('payf')) { const v = read(f.elements.paid.value); if (v === null) { err.textContent = 'Escribe cuánto pagaste.'; return; } await call('PATCH', 'gastos/' + f.dataset.pay, { paid: v }); gopen = null; toast('Compra anotada'); }
+    if (f.id === 'rf') { const raw = {}; for (const i of f.querySelectorAll('[data-raw]')) { const t = i.value.trim(); if (!t) continue; const v = read(t); if (!v || v > 5000) { err.textContent = `Revisa los gramos de ${i.dataset.raw}.`; i.focus(); return; } (raw[i.dataset.raw] ??= {})[i.dataset.k] = v; } await call('PUT', 'gastos/carne', { raw }); toast('Gramos guardados'); }
     if (f.id === 'kf') { const o = {}; for (const i of f.querySelectorAll('[data-k]')) { const v = i.value.trim() ? read(i.value) : null; if (i.value.trim() && v === null) { err.textContent = `Revisa el costo de ${i.dataset.k}.`; i.focus(); return; } o[i.dataset.k] = v; } await call('PUT', 'costs', { costs: o }); toast('Costos guardados'); }
     if (f.id === 'gf') { const v = +$('goal').value.replace(/\D/g, ''); await call('PUT', 'goal', { goal: v }); toast('Meta guardada'); }
     if (f.id === 'pf') { await call('POST', 'promos', { name: $('pn').value, product: $('pp').value, price: +$('pc').value, start: $('ps').value, end: $('pe').value, dows: [...f.querySelectorAll('.dw input:checked')].map(i => +i.value) }); toast('Promoción guardada'); await load(); drawOrder(); }
@@ -282,7 +294,7 @@ $('own').onsubmit = async e => {
 };
 $('own').addEventListener('change', e => { if (e.target.id !== 'xa' && e.target.id !== 'xb') return; const a = $('xa').value, b = $('xb').value, bad = !a || !b ? 'Elige las dos fechas.' : a > b ? 'La primera fecha debe ir antes que la segunda.' : b > now.day ? 'La fecha final no puede pasar de hoy.' : daysIn(a, b) > 366 ? 'El corte puede llevar hasta un año.' : ''; $('xe').textContent = bad; $('xls').disabled = !!bad; if (!bad) { cutA = a; cutB = b; drawOwner(); } });
 $('own').addEventListener('change', e => { const d = e.target.dataset.hd; if (d) { const r = e.target.closest('.hr'); r.querySelector('.hs').hidden = !e.target.checked; r.querySelector('.no2').hidden = e.target.checked; } });
-$('own').addEventListener('input', e => { if (e.target.form?.id === 'xf') { if (e.target.id === 'ha' && $('hb').value < e.target.value) $('hb').value = e.target.value; specialHint(); } if (e.target.form?.id === 'cf') cashSum(); if (e.target.form?.id === 'pf') promoHint(); });
+$('own').addEventListener('input', e => { if (e.target.form?.id === 'xf') { if (e.target.id === 'ha' && $('hb').value < e.target.value) $('hb').value = e.target.value; specialHint(); } if (e.target.form?.classList.contains('line')) lineHint(e.target.form); if (e.target.form?.id === 'cf') cashSum(); if (e.target.form?.id === 'pf') promoHint(); });
 
 /* Excel con el corte de una fecha a otra */
 async function drawCut() {
@@ -342,6 +354,37 @@ function drawCash() {
 const DOW = [[1, 'Lun'], [2, 'Mar'], [3, 'Mié'], [4, 'Jue'], [5, 'Vie'], [6, 'Sáb'], [0, 'Dom']];
 let costNow = {};
 const promoHint = () => { const n = $('pp').value, p = +$('pc').value, c = costNow[n]; $('ph').textContent = !p ? '' : c == null ? 'Captura su costo en Ajustes para saber cuánto deja.' : p > c ? `Deja ${cents(p - c)} por pieza. Hoy deja ${cents(PRICE[n] - c)}.` : `Ojo: cuesta ${cents(c)}, a ese precio se pierde dinero.`; };
+/* Gastos */
+function drawSpend() {
+  $('own').innerHTML = spendHtml(spend, gopen, { esc, cents, now, isLast: w => w >= addDays(weekOf(now.day), 28) });
+  for (const f of $('own').querySelectorAll('form.line')) lineHint(f);
+}
+function lineOf(f) {
+  const v = n => f.elements[n].value.trim(), unit = v('unit'); return { grp: v('grp') === '+' ? v('ng') : v('grp'), name: v('name'), unit, qty: unit === 'total' ? 1 : read(v('qty')), price: read(v('price')) };
+}
+function lineHint(f) { // cambia las preguntas según cómo se compra y enseña la cuenta
+  const l = lineOf(f), [, many, price] = HOWTO[l.unit], sum = l.qty && l.price !== null ? l.qty * l.price : 0;
+  f.querySelector('.newg').hidden = f.elements.grp.value !== '+'; f.querySelector('.many').hidden = l.unit === 'total'; f.querySelector('.many span').textContent = many; f.querySelector('.pl').textContent = price;
+  f.querySelector('.sum').textContent = sum && l.unit !== 'total' ? `Son ${cents(sum)} en total.` : '';
+}
+async function spendDo(m, path, body, msg, back) {
+  const week = spend.week; try { await call(m, path, body); gopen = null; toast(msg, back); } catch (x) { fail(x); }
+  if (me && sub === 'gastos' && spendWeek === week) await drawOwner();
+}
+async function spendTap(b) {
+  const k = b.dataset.g, l = spend.lines.find(x => x.id === +(b.dataset.id || gopen?.id));
+  if (k === 'close') { gopen = null; drawSpend(); }
+  else if (k === 'copy') { b.disabled = true; await spendDo('POST', 'gastos/copiar', { week: spend.week }, 'Lista copiada'); }
+  else if (k === 'add') { const old = spend.prev.find(x => x.name === b.dataset.m && x.unit === 'kg'); gopen = { kind: 'new', line: { grp: 'Carnes', name: b.dataset.m, unit: 'kg', qty: spend.need[b.dataset.m].kg, price: old?.price } }; drawSpend(); $('addh').scrollIntoView({ block: 'start' }); $('addh').nextElementSibling.nextElementSibling.elements.price.focus({ preventScroll: true }); }
+  else if (!l) return;
+  else if (k === 'pay' || k === 'edit') { gopen = { kind: k, id: l.id }; drawSpend(); const f = $('own').querySelector(k === 'pay' ? 'form.payf' : `form[data-line="${l.id}"]`); (f.elements.paid || f.elements.qty).focus(); }
+  else if (k === 'unpay') { b.disabled = true; await spendDo('PATCH', 'gastos/' + l.id, { paid: null }, `${l.name} sigue pendiente`); }
+  else if (k === 'kg') { b.disabled = true; await spendDo('PATCH', 'gastos/' + l.id, { ...l, paid: undefined, qty: spend.need[l.name].kg }, `${l.name}: ${spend.need[l.name].kg} kg`); }
+  else if (k === 'drop') {
+    b.disabled = true; const { grp, name, unit, qty, price, paid } = l, week = spend.week;
+    await spendDo('DELETE', 'gastos/' + l.id, {}, `Se quitó ${name}`, async () => { try { await call('POST', 'gastos', { week, grp, name, unit, qty, price, paid }); if (sub === 'gastos') drawOwner(); } catch (x) { fail(x); } });
+  }
+}
 function drawPromos({ promos: list, costs }) {
   costNow = costs;
   const bars = (a, b, f) => { const m = Math.max(a, b, .01); return `<div class="pair"><span>Antes</span><div><s style="width:calc((100% - 5em) * ${(a / m).toFixed(3)})"></s>${f(a)}</div><span>Con promo</span><div class="y"><s style="width:calc((100% - 5em) * ${(b / m).toFixed(3)})"></s>${f(b)}</div></div>`; };
@@ -402,10 +445,10 @@ function drawSettings({ users: list, costs, goal, demo, backup }) {
   <form class="box" id="uf"><label>Nombre<input id="un" maxlength="40" autocomplete="off" required></label><label>Usuario<input id="uu" maxlength="30" autocapitalize="none" autocomplete="off" required></label>
     <div class="pw"><label>Contraseña, 10 letras o más<input id="uw" type="password" minlength="10" maxlength="100" autocomplete="new-password" required></label><button type="button" class="eye" data-show="uw" aria-pressed="false" aria-label="Mostrar contraseña">Mostrar</button></div>
     <label>Acceso<select id="ur"><option value="equipo">Equipo: pedidos y parrilla</option><option value="dueno">Dueño: todo</option></select></label><p class="err" role="alert"></p><button class="go">Crear usuario</button></form>
-  <h2>Respaldo de tus datos</h2><p class="note">Cada lunes en la madrugada se guarda una copia privada de pedidos, cortes, costos y usuarios. ${backup ? `Última copia: ${shortDay(backup.day)}, con ${backup.orders.toLocaleString('es-MX')} pedidos.` : 'Todavía no hay copias.'}</p>${backup?.late ? '<p class="err" role="alert">La copia de esta semana no se hizo. Avisa a quien instaló la comanda.</p>' : ''}
+  <h2>Respaldo de tus datos</h2><p class="note">Cada lunes en la madrugada se guarda una copia privada de pedidos, cortes, gastos, costos y usuarios. ${backup ? `Última copia: ${shortDay(backup.day)}, con ${backup.orders.toLocaleString('es-MX')} pedidos.` : 'Todavía no hay copias.'}</p>${backup?.late ? '<p class="err" role="alert">La copia de esta semana no se hizo. Avisa a quien instaló la comanda.</p>' : ''}
   ${demo ? `<h2>Empezar con ventas reales</h2><p class="note">Ahora ves ventas de ejemplo. Bórralas antes de vender de verdad, para que no se mezclen.</p>
   <button type="button" class="ghost" id="wipe" style="margin-top:14px">Borrar datos de ejemplo</button>
-  <div class="wipe" id="wiping" hidden><p><b>¿Borrar todo y empezar en cero?</b></p><p>Se borran todos los pedidos, cortes y promociones${demo.own ? `, también ${demo.own === 1 ? 'el pedido que capturaron' : `los ${demo.own} pedidos que capturaron`} ustedes` : ''}. Se quedan los usuarios, la meta y los costos que ya corrigieron. No se puede deshacer.</p>
+  <div class="wipe" id="wiping" hidden><p><b>¿Borrar todo y empezar en cero?</b></p><p>Se borran todos los pedidos, cortes, gastos y promociones${demo.own ? `, también ${demo.own === 1 ? 'el pedido que capturaron' : `los ${demo.own} pedidos que capturaron`} ustedes` : ''}. Se quedan los usuarios, la meta y los costos que ya corrigieron. No se puede deshacer.</p>
   <p class="err" role="alert"></p><div class="row"><button type="button" class="act" id="wipeok">Sí, borrar y empezar</button><button type="button" class="ghost" id="wipeno">No, regresar</button></div></div>` : ''}`;
 }
 

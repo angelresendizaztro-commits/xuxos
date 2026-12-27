@@ -1,6 +1,8 @@
 // Datos de ejemplo para enseñar la comanda. Se activan con demo.sql y se borran desde Ajustes.
 // Mientras estén activos se completan solos hasta la hora actual, para que la demostración nunca se vea vieja.
 import { addDays, dow, isOpen, span, priceOn, promoOn } from '../public/core.js';
+import { weekOf, planned, meatNeed } from '../public/gastos.js';
+import { meatSold, getRaw } from './gastos.js';
 
 const HISTORY = 84, FRESH = 10 * 6e4;
 const POP = [['Tocineta', 15], ['Arrachera', 13], ['Pastor', 8], ['Asada', 7], ['Jalapeño XuxoSpecial', 7], ['Refresco', 11], ['Hamburguesa de tocineta', 3], ['Limonada', 5], ['Mejora a quesadilla', 5], ['Bistec', 4], ['Chorizo', 3], ['Cebollitas o nopales', 2], ['Pastor ½ kg', 1], ['Arrachera ½ kg', 1]];
@@ -66,6 +68,26 @@ export async function fillDemo(db, now) {
   ]);
   return true;
 }
+/* Lista de compras de ejemplo: esta semana a medias y las 3 anteriores ya compradas. No toca una semana que ya tenga presupuesto o lista. */
+export const RAW = Object.fromEntries(['Tocineta', 'Arrachera', 'Asada', 'Bistec', 'Pastor', 'Chorizo'].map(m => [m, { taco: 80, kilo: 1350 }]));
+export const SHOP = [['Carnes', 'Arrachera', 'kg', 0, 268], ['Carnes', 'Tocineta', 'kg', 0, 185], ['Carnes', 'Asada', 'kg', 0, 210], ['Carnes', 'Bistec', 'kg', 0, 198], ['Carnes', 'Pastor', 'kg', 0, 142], ['Carnes', 'Chorizo', 'kg', 0, 128], ['Verduras', 'Cebolla, cilantro y limón', 'total', 1, 380], ['Verduras', 'Jalapeños y nopales', 'total', 1, 220], ['Tortillas', 'Tortilla de maíz', 'kg', 9, 26], ['Bebidas', 'Refrescos', 'pza', 24, 16], ['Otros', 'Carbón y gas', 'total', 1, 420], ['Otros', 'Servilletas y empaques', 'total', 1, 160]];
+export const sampleLines = (need, back) => SHOP.map(([grp, name, unit, qty, price], i) => {
+  const l = { grp, name, unit, qty: need[name]?.kg || qty || 1, price: price - (name === 'Arrachera' && back ? 14 : 0) };
+  return { ...l, paid: back || i < 5 ? Math.round(planned(l) * (i === (back + 1) ? 1.04 : 1)) : null };
+});
+export const SAMPLE_BUDGET = 5500;
+export async function fillSpend(db, now) {
+  if (await getDemo(db) === undefined) return;
+  const all = [3, 2, 1, 0].map(n => addDays(weekOf(now.day), -7 * n)), has = new Set((await db.prepare('SELECT week FROM budgets WHERE week >= ?1 UNION SELECT week FROM spend WHERE week >= ?1').bind(all[0]).all()).results.map(r => r.week)), weeks = all.filter(w => !has.has(w));
+  if (!weeks.length) return;
+  await db.prepare("INSERT OR IGNORE INTO settings (key, value) SELECT 'raw', ? WHERE EXISTS (SELECT 1 FROM settings WHERE key = 'demo')").bind(JSON.stringify(RAW)).run();
+  const [sold, n] = await meatSold(db, weekOf(now.day), now.day), need = meatNeed(sold, n, await getRaw(db)), j = i => `json_extract(j.value, '$[${i}]')`;
+  const rows = weeks.flatMap(w => sampleLines(need, 3 - all.indexOf(w)).map(l => [w, l.grp, l.name, l.unit, l.qty, l.price, l.paid]));
+  await db.batch([
+    db.prepare(`INSERT OR IGNORE INTO spend (week, grp, name, unit, qty, price, paid) SELECT ${[0, 1, 2, 3, 4, 5, 6].map(j)} FROM json_each(?1) j WHERE EXISTS (SELECT 1 FROM settings WHERE key = 'demo') AND NOT EXISTS (SELECT 1 FROM budgets b WHERE b.week = ${j(0)})`).bind(JSON.stringify(rows)),
+    ...weeks.map(w => db.prepare("INSERT OR IGNORE INTO budgets (week, amount) SELECT ?, ? WHERE EXISTS (SELECT 1 FROM settings WHERE key = 'demo')").bind(w, SAMPLE_BUDGET))
+  ]);
+}
 export async function demoInfo(db) {
   if (await getDemo(db) === undefined) return null;
   return { own: (await db.prepare("SELECT COUNT(*) n FROM orders WHERE ref NOT LIKE 'demo-%'").first()).n };
@@ -74,8 +96,9 @@ export async function demoInfo(db) {
 export async function clearDemo(db) {
   if (await getDemo(db) === undefined) return false;
   await db.batch([
-    ...['items', 'orders', 'cash', 'promos'].map(t => db.prepare(`DELETE FROM ${t} WHERE EXISTS (SELECT 1 FROM settings WHERE key = 'demo')`)),
+    ...['items', 'orders', 'cash', 'promos', 'spend', 'budgets'].map(t => db.prepare(`DELETE FROM ${t} WHERE EXISTS (SELECT 1 FROM settings WHERE key = 'demo')`)),
     db.prepare("DELETE FROM costs WHERE EXISTS (SELECT 1 FROM settings WHERE key = 'demo') AND EXISTS (SELECT 1 FROM json_each(?1) j WHERE j.key = costs.product AND j.value = costs.cost)").bind(JSON.stringify(COSTS)),
+    db.prepare("DELETE FROM settings WHERE key = 'raw' AND value = ? AND EXISTS (SELECT 1 FROM settings WHERE key = 'demo')").bind(JSON.stringify(RAW)),
     db.prepare("DELETE FROM sqlite_sequence WHERE name = 'orders'"), db.prepare("DELETE FROM settings WHERE key = 'demo'")
   ]);
   return true;

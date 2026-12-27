@@ -1,5 +1,6 @@
 import { PRICE, PAY, NOTE_MAX, amend, isDay, addDays, daysIn, before, period, previous, priceOn, report, impact } from '../public/core.js';
 import { setHours, getSchedule, changeWeek, publicHours, wrongWeek, wrongSpecial } from '../public/horario.js';
+import { gastos } from './gastos.js';
 import { fillDemo, demoInfo, clearDemo } from './demo.js';
 import { weeklyBackup, lastBackup, LATE } from './respaldo.js';
 
@@ -89,6 +90,7 @@ async function api(req, db, env, url) {
     // Si ya empezó, se termina ayer; si no, se quita.
     await save(db, 'special', getSchedule().special.flatMap(x => x.id !== +gone ? [x] : x.from < now.day ? [{ ...x, to: x.to < now.day ? x.to : addDays(now.day, -1) }] : [])); return json({ ok: 1 });
   }
+  if (path === 'gastos' || path.startsWith('gastos/')) { const r = await gastos(db, m, path, body, url, now); need(!r.error, r.error, r.status); return json(r); }
   if (path === 'cash' && m === 'GET') return getCash(db, url, now);
   if (path === 'cash' && m === 'PUT') {
     need(isDay(body.day) && body.day <= now.day && body.day >= addDays(now.day, -7), 'Solo se puede hacer el corte de los últimos 7 días.');
