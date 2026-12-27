@@ -58,6 +58,8 @@ Después se cambia `database_name` y `database_id` en `wrangler.jsonc` y se publ
 
 La copia vive en la misma cuenta de Cloudflare: no protege si se pierde la cuenta.
 
+El plan gratuito da 10 ms de proceso por tarea. La primera copia usó 7 ms. Cuando haya varios meses de ventas puede no alcanzar: revisar ese tiempo en los registros del Worker o pasar al plan de pago.
+
 ## Publicación
 
 Está en https://xuxos-comanda.bot-capacitacion-tecnica.workers.dev, con la base D1 `xuxos-comanda`. Integrar cambios en GitHub no la actualiza; se publica con `npx wrangler deploy`.
