@@ -1,5 +1,5 @@
 // Muestra sin servidor: ventas inventadas, siempre iguales, en memoria. Fecha fija: viernes 18 de diciembre de 2026.
-import { PRICE, amend, cover, kitchen, isDay, addDays, daysIn, before, total, dow, isOpen, span, period, priceOn, promoOn, report, impact } from './core.js';
+import { PRICE, amend, cover, join, kitchen, isDay, addDays, daysIn, before, total, dow, isOpen, span, period, priceOn, promoOn, report, impact } from './core.js';
 import { weekOf, meatNeed, wrongWeekDay, wrongLine, wrongPaid, wrongRaw, cleanLine, copyOf } from './gastos.js';
 import { setHours, getSchedule, changeWeek, wrongWeek, wrongSpecial } from './horario.js';
 export const DEMO = true;
@@ -70,6 +70,8 @@ export async function call(method, path, b) {
   if (key === 'GET pagados') return structuredClone({ paid: sales.filter(s => s.t && s.day === TODAY && !s.t.parent).map(s => s.t).sort((a, b) => b.id - a.id).map(({ id, who, source }) => ({ id, who, source, parts: partsOf(id) })) });
   if (key === 'PUT orders') { if (!t || t.rev !== b.rev) clash('Ese pedido ya cambió en otro dispositivo.'); const n = amend(t, cover(b.items), x => priceOn(x, promos, TODAY)), old = t.items; Object.assign(t, { total: n.total, status: n.status, done: n.done, news: n.news, rev: t.rev + 1, due_at: n.back ? Math.max(t.due_at, now().ms + 15 * 6e4) : t.due_at, items: n.rows.map(r => ({ ...r, id: old.find(i => i.name === r.name && i.note === r.note)?.id ?? line++ })) }); return { back: n.back }; }
   if (key === 'POST orders' && b.parent) { const s = sales.find(x => x.t?.id === b.parent); if (!s || tickets.some(x => x.parent === b.parent)) clash('Solo se puede agregar a un ticket pagado hoy que no tenga nada pendiente.'); return { id: push(s.t.who, s.t.source, cover(b.items), b.mins ?? 15, b.parent) }; }
+  const mine = key === 'POST orders' && b.source === 'Mesa' && tickets.findLast(x => x.source === 'Mesa' && x.who === b.who);
+  if (mine) { const r = await call('PUT', 'orders/' + mine.id, { rev: mine.rev, items: join(mine.items, cover(b.items)) }); return { id: mine.id, joined: true, ...r }; }
   if (key === 'POST orders') return { id: push(b.who, b.source, cover(b.items), b.mins ?? 15) };
   if (key === 'PATCH orders') {
     if (b.done) { t.done = b.done; return {}; }

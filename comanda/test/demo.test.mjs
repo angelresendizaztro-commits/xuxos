@@ -32,7 +32,7 @@ console.log('Excel', rows.length, 'pedidos,', sum);
   console.log('Gastos', add(g.lines, l => l.qty * l.price), 'de', g.budget, g.lines.filter(l => l.grp === 'Carnes').map(l => l.name + ' ' + l.qty).join(', '), 'semana pasada', add(p.lines, l => l.paid), 'venta', p.sold);
 }
 // Borrar: solo el dueño, con confirmación; quedan usuarios y costos corregidos
-await eq('POST', 'orders', { ref: crypto.randomUUID(), who: '9', source: 'Mesa', mins: 5, items: [{ name: 'Asada', qty: 1, note: '' }] }, 201);
+await eq('POST', 'orders', { ref: crypto.randomUUID(), who: 'Mesa 9', source: 'Mesa', mins: 5, items: [{ name: 'Asada', qty: 1, note: '' }] }, 201);
 await ow('PUT', 'costs', { costs: { Asada: 20.5 } }); assert.equal((await ow('GET', 'costs')).demo.own, 1);
 await eq('DELETE', 'demo', { confirm: true }, 403); await ow('DELETE', 'demo', {}, 400); await ow('DELETE', 'demo', { confirm: true });
 const z = await ow('GET', 'state'); assert.equal(z.demo, false); assert.equal(z.tickets.length, 0);
@@ -40,6 +40,6 @@ const z = await ow('GET', 'state'); assert.equal(z.demo, false); assert.equal(z.
 const k = await ow('GET', 'costs'); assert.deepEqual(k.costs, { Asada: 20.5 }); assert.equal(k.demo, null);
 assert.equal((await ow('GET', 'report?range=mes&date=' + today)).sold, 0); assert.equal((await ow('GET', 'promos')).promos.length, 0); assert.equal((await ow('GET', 'users')).users.length, 2);
 // Ya con ventas reales, nadie las puede borrar por aquí
-const o = await ow('POST', 'orders', { ref: crypto.randomUUID(), who: '1', source: 'Mesa', mins: 5, items: [{ name: 'Asada', qty: 1, note: '' }] }, 201); assert.equal(o.id, 1);
+const o = await ow('POST', 'orders', { ref: crypto.randomUUID(), who: 'Mesa 1', source: 'Mesa', mins: 5, items: [{ name: 'Asada', qty: 1, note: '' }] }, 201); assert.equal(o.id, 1);
 await ow('DELETE', 'demo', { confirm: true }, 409); assert.equal((await ow('GET', 'state')).tickets.length, 1);
 console.log('Todo bien');

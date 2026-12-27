@@ -1,4 +1,4 @@
-import { DAYS, MENU, PRICE, WITHOUT, CATEGORY, NOTE_MAX, PAY, priceOn, lineKey, UPS, upOf, fold, unfold, kitchen, move, period, shortDay, addDays, daysIn, rangeText } from './core.js';
+import { DAYS, MENU, PRICE, WITHOUT, CATEGORY, NOTE_MAX, PAY, priceOn, lineKey, TABLES, UPS, upOf, fold, unfold, kitchen, move, period, shortDay, addDays, daysIn, rangeText } from './core.js';
 import { setHours, getSchedule, noticeOf, rangeOf, timeText, KINDS, MSG_MAX, AHEAD } from './horario.js';
 import { weekOf } from './gastos.js';
 import { spendHtml, HOWTO } from './gastos-pantalla.js';
@@ -14,7 +14,7 @@ const hour = ms => new Intl.DateTimeFormat('es-MX', { timeZone: 'America/Mexico_
 const seg = (list, on, attr) => list.map(([v, t]) => `<button type="button" data-${attr}="${v}" aria-pressed="${v === on}">${t}</button>`).join('');
 
 let me = null, now = null, skew = 0, promos = [], tickets = [], view = 'pedir', sub = 'ventas', known = new Set();
-let cat = 'Tacos', type = 'Mesa', cart = [], edit = null, ref = null, upg = null, sending = false; // cart: renglones { name, qty, note }
+let cat = 'Tacos', type = 'Mesa', cart = [], edit = null, ref = null, upg = null, table = null, sending = false; // cart: renglones { name, qty, note }
 let target = null, stash = null, paid = null; // target: el pedido que se está cambiando, o el ticket pagado al que se agrega; stash: lo que estaba sin mandar; paid: pagados hoy, si se están viendo
 let range = 'semana', date = null, by = 'qty', rep = null, paying = 0, cutA = null, cutB = null, cutData = null, cashDay = null, box = null, undo = null, timer = 0;
 let spendWeek = null, spend = null, gopen = null; // Gastos: semana, datos y qué renglón está abierto
@@ -41,7 +41,7 @@ async function enter(path, body) {
 }
 $('lf').onsubmit = e => { e.preventDefault(); if (DEMO) return; const b = { username: $('lu').value, pass: $('lp').value }; first ? enter('setup', { ...b, name: $('fn').value, code: $('fc').value }) : enter('login', b); };
 $('exit').onclick = async () => { try { await call('POST', 'logout', {}); } catch (e) { return toast(e.message); } out(); };
-function out() { me = null; cutA = cutB = cutData = spendWeek = spend = gopen = null; $('sample').hidden = true; rep = null; tickets = []; cart = []; edit = target = stash = paid = null; known.clear(); $('paid').innerHTML = ''; $('paid').hidden = true; $('own').innerHTML = ''; $('tickets').innerHTML = ''; $('login').hidden = false; for (const i of ['nav', 'app', 'exit']) $(i).hidden = true; $('when').textContent = ''; $('toast').classList.remove('on'); }
+function out() { me = null; cutA = cutB = cutData = spendWeek = spend = gopen = null; $('sample').hidden = true; rep = null; tickets = []; cart = []; table = null; edit = target = stash = paid = null; known.clear(); $('paid').innerHTML = ''; $('paid').hidden = true; $('own').innerHTML = ''; $('tickets').innerHTML = ''; $('login').hidden = false; for (const i of ['nav', 'app', 'exit']) $(i).hidden = true; $('when').textContent = ''; $('toast').classList.remove('on'); }
 async function start() {
   await load(); if (!me) return;
   $('login').hidden = true; for (const i of ['nav', 'app', 'exit']) $(i).hidden = false;
@@ -89,16 +89,20 @@ const editor = l => `<div class="ed"><p><b>¿Cómo lo quiere?</b></p>
 const list = items => fold(items).map(i => `${i.qty} ${esc(i.name)}${i.note ? ` (${esc(i.note)})` : ''}`).join(', ');
 const sumOf = parts => parts.reduce((s, p) => s + p.total, 0);
 const paidBox = parts => `<div class="was">${parts.map(p => `<p><b>Ya pagado ${money(p.total)}</b> <span>${PAY[p.pay] || ''}</span></p><small>${list(p.items)}</small>`).join('')}</div>`;
-const tableOf = () => { const w = $('who').value.trim(); return w && (type === 'Mesa' ? 'Mesa ' + w.replace(/^mesa\s*/i, '') : w).slice(0, 24); };
+const tableOf = () => type === 'Mesa' ? table || '' : $('who').value.trim().slice(0, 24);
+const openOf = w => w && tickets.findLast(t => t.source === 'Mesa' ? t.who === w : t.who.toLowerCase() === w.toLowerCase());
 const changed = () => { const m = new Map(target.was.map(l => [lineKey(l), l.qty])); return cart.length !== m.size || cart.some(l => m.get(lineKey(l)) !== l.qty); };
 function open(t) { // guarda aparte lo que estaba sin mandar
-  stash ||= { cart, type, who: $('who').value }; target = t; cart = (t.was || []).map(l => ({ ...l })); edit = ref = null; view = 'pedir'; drawAll(); scrollTo(0, 0); $('h1p').focus({ preventScroll: true });
+  stash ||= { cart, type, table, who: $('who').value }; target = t; cart = (t.was || []).map(l => ({ ...l })); edit = ref = null; view = 'pedir'; drawAll(); scrollTo(0, 0); $('h1p').focus({ preventScroll: true });
 }
 const openEdit = k => open({ kind: 'edit', id: k.id, rev: k.rev, who: k.who, paid: k.paid || [], price: Object.fromEntries(k.items.map(i => [i.name, i.price])), was: fold(k.items).map(({ name, note, qty }) => ({ name, note, qty })) });
 const openAdd = a => { const k = tickets.find(t => t.parent === a.id); k ? openEdit(k) : open({ kind: 'add', id: a.id, who: a.who, paid: a.parts, price: {} }); };
-function leave(to) { ({ cart, type } = stash); $('who').value = stash.who; target = stash = edit = ref = null; view = to; drawAll(); scrollTo(0, 0); }
-function drawSame() { // la misma mesa ya tiene algo en la parrilla
-  const w = !target && tableOf().toLowerCase(), k = w && tickets.find(t => t.who.toLowerCase() === w), html = k ? `<div class="acct"><p><b>${esc(k.who)} ya tiene un pedido en la parrilla</b><span>N.º ${k.id}: ${list(k.items)}</span></p><button type="button" class="ghost" data-join="${k.id}">Agregar a ese pedido</button></div>` : '';
+function leave(to) { ({ cart, type, table } = stash); $('who').value = stash.who; target = stash = edit = ref = null; view = to; drawAll(); scrollTo(0, 0); }
+function drawSame() { // las mesas y lo que ya tiene abierto la elegida
+  const show = !target && type === 'Mesa', tabs = show ? TABLES.map(t => { const k = openOf(t); return `<button type="button" data-table="${t}" class="${k ? 'busy' : ''}" aria-pressed="${t === table}" aria-label="${t}${k ? ', cuenta abierta de ' + money(k.total) : ''}"><b>${t.slice(5)}</b><small>${k ? money(k.total) : 'Libre'}</small></button>`; }).join('') : '';
+  $('tables').hidden = !show; if ($('tables').innerHTML !== tabs) { const on = document.activeElement?.dataset?.table; $('tables').innerHTML = tabs; if (on) document.querySelector(`[data-table="${on}"]`)?.focus({ preventScroll: true }); }
+  const k = !target && openOf(tableOf()), mesa = type === 'Mesa';
+  const html = k ? `<div class="acct"><p><b>${esc(k.who)} ${mesa ? 'tiene su cuenta abierta' : 'ya tiene un pedido en la parrilla'}</b><span>${mesa ? `Lo que mandes se suma aquí. Lleva ${money(k.total)}` : `N.º ${k.id}`}: ${list(k.items)}</span></p><button type="button" class="ghost" data-join="${k.id}">${mesa ? 'Cambiar lo que ya pidió' : 'Agregar a ese pedido'}</button></div>` : '';
   if ($('same').innerHTML !== html) $('same').innerHTML = html;
 }
 async function save() { // guarda el pedido cambiado o lo agregado a un ticket pagado
@@ -120,11 +124,11 @@ async function save() { // guarda el pedido cambiado o lo agregado a un ticket p
 function drawOrder() {
   const add = target?.kind === 'add';
   $('h1p').textContent = !target ? 'Tomar pedido' : add ? 'Agregar a ticket pagado' : 'Cambiar pedido';
-  $('type').hidden = $('wb').hidden = !!target; $('data').hidden = !!target && !add; $('acct').hidden = !target;
+  $('type').hidden = !!target; $('wb').hidden = !!target || type === 'Mesa'; $('data').hidden = !!target && !add; $('acct').hidden = !target;
   $('acct').innerHTML = target ? `<p><b>${esc(target.who)}</b><span>${add ? 'Lo que agregues se cobra aparte.' : 'Agrega, quita o cambia productos y guarda. Es la misma cuenta.'}</span></p>${target.paid.length ? paidBox(target.paid) : ''}<button type="button" class="ghost" id="leave">Salir sin guardar</button>` : '';
   drawSame();
   $('type').innerHTML = seg([['Mesa', 'Mesa'], ['Para llevar', 'Para llevar'], ['WhatsApp', 'WhatsApp']], type, 't');
-  $('wl').textContent = type === 'Mesa' ? 'Número de mesa' : 'Nombre';
+  $('wl').textContent = 'Nombre';
   $('cats').innerHTML = Object.keys(MENU).map(c => `<button type="button" data-c="${c}" aria-pressed="${c === cat}">${c}</button>`).join('');
   $('items').innerHTML = MENU[cat].map(([n, p, img]) => {
     const q = count(n), c = cost(n);
@@ -141,7 +145,7 @@ function drawOrder() {
     const why = !c ? (add ? 'Agrega algo al ticket' : 'Para quitar todo, cancela el pedido') : !add && !changed() ? 'Todavía no cambias nada' : '';
     $('cart').innerHTML = `<button type="button" id="send" ${why || sending ? 'disabled' : ''}><span>${why || (add ? `Agregar a ${esc(target.who)} (${c})` : 'Guardar cambios')}</span><span>${c ? sum : ''}</span></button>`; return;
   }
-  $('cart').innerHTML = `<button type="button" id="send" ${c && !sending ? '' : 'disabled'}><span>${c ? `Mandar a la parrilla (${c})` : 'Agrega algo al pedido'}</span><span>${c ? sum : ''}</span></button>`;
+  $('cart').innerHTML = `<button type="button" id="send" ${c && !sending ? '' : 'disabled'}><span>${c ? `${type === 'Mesa' && openOf(table) ? `Sumar a ${table}` : 'Mandar a la parrilla'} (${c})` : 'Agrega algo al pedido'}</span><span>${c ? sum : ''}</span></button>`;
 }
 $('pedir').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -150,8 +154,9 @@ $('pedir').onclick = async e => {
   else if (b.dataset.up) { upg = upg === b.dataset.up ? null : b.dataset.up; drawOrder(); document.querySelector(`[data-up="${b.dataset.up}"]`).focus(); }
   else if (b.dataset.un) { const n = b.dataset.un, d = +b.dataset.d, tag = b.dataset.tag, is = l => l.name === n && (upOf(l)?.tag || '') === tag, l = cart.find(x => is(x) && x.note === tag) || cart.findLast(is); put(n, d > 0 ? tag : l.note, d); edit = null; drawOrder(); document.querySelector(`.plus[data-un="${n}"][data-tag="${tag}"]`).focus(); }
   else if (b.dataset.i) { const i = b.dataset.i, d = +b.dataset.d, l = cart.find(x => x.name === i && !x.note) || cart.findLast(x => x.name === i); put(i, d > 0 ? '' : l.note, d); edit = null; drawOrder(); document.querySelector(`.plus[data-i="${i}"]`).focus(); }
+  else if (b.dataset.table) { table = b.dataset.table; drawOrder(); document.querySelector(`[data-table="${table}"]`).focus({ preventScroll: true }); }
   else if (b.id === 'leave') leave('parrilla');
-  else if (b.dataset.join) { const k = tickets.find(t => t.id === +b.dataset.join), extra = cart; if (!k) return; cart = []; $('who').value = ''; openEdit(k); extra.forEach(l => put(l.name, l.note, l.qty)); drawOrder(); }
+  else if (b.dataset.join) { const k = tickets.find(t => t.id === +b.dataset.join), extra = cart; if (!k) return; cart = []; table = null; $('who').value = ''; openEdit(k); extra.forEach(l => put(l.name, l.note, l.qty)); drawOrder(); }
   else if (b.dataset.l) { const l = cart[+b.dataset.l], d = b.dataset.d; put(l.name, l.note, +d); edit = null; drawOrder(); (document.querySelector(`[data-l="${b.dataset.l}"][data-d="${d}"]`) || $('send')).focus({ preventScroll: true }); }
   else if (b.dataset.e) { const i = +b.dataset.e, l = cart[i]; if (edit?.i === i) edit = null; else { const all = WITHOUT[CATEGORY[l.name]] || [], up = upOf(l), rest = up ? l.note.slice(up.tag.length + 2) : l.note, parts = rest.split('. '), out = all.filter(x => new RegExp(`(^|, )sin ${x}(,|$)`, 'i').test(parts[0])); edit = { i, up, out, other: out.length ? parts.slice(1).join('. ') : rest, qty: l.note ? l.qty : 1 }; } drawOrder(); document.querySelector(`[data-e="${i}"]`).focus(); }
   else if (b.dataset.wo) { const x = b.dataset.wo; edit.out = edit.out.includes(x) ? edit.out.filter(y => y !== x) : [...edit.out, x]; drawOrder(); document.querySelector(`[data-wo="${x}"]`).focus(); }
@@ -161,9 +166,9 @@ $('pedir').onclick = async e => {
   else if (b.id === 'send') {
     if (edit) { toast('Guarda o cierra el cambio antes de mandar.'); return; }
     if (target) return save();
-    const who = tableOf(); if (!who) { toast(type === 'Mesa' ? 'Escribe el número de mesa.' : 'Escribe el nombre.'); return $('who').focus(); }
+    const who = tableOf(); if (!who) { toast(type === 'Mesa' ? 'Elige la mesa.' : 'Escribe el nombre.'); return type === 'Mesa' ? $('tables').firstElementChild.focus() : $('who').focus(); }
     ref ||= crypto.randomUUID(); sending = true; drawOrder(); // el mismo folio si hay que reintentar
-    try { await call('POST', 'orders', { who, source: type, items: unfold(cart), mins: +$('mins').value, ref }); cart = []; ref = null; $('who').value = ''; toast(`${who} ya está en la parrilla`); await load(); }
+    try { const r = await call('POST', 'orders', { who, source: type, items: unfold(cart), mins: +$('mins').value, ref }); cart = []; ref = table = null; $('who').value = ''; toast(r.joined ? `Se sumó a la cuenta de ${who}` : `${who} ya está en la parrilla`); await load(); }
     catch (err) { fail(err); }
     sending = false; if (me) { drawOrder(); drawTickets(); }
   }

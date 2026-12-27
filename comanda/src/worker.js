@@ -1,4 +1,4 @@
-import { PRICE, PAY, NOTE_MAX, amend, cover, kitchen, isDay, addDays, daysIn, before, period, previous, priceOn, report, impact } from '../public/core.js';
+import { PRICE, PAY, NOTE_MAX, TABLES, amend, cover, join, kitchen, isDay, addDays, daysIn, before, period, previous, priceOn, report, impact } from '../public/core.js';
 import { setHours, getSchedule, changeWeek, publicHours, wrongWeek, wrongSpecial } from '../public/horario.js';
 import { gastos } from './gastos.js';
 import { fillDemo, demoInfo, clearDemo } from './demo.js';
@@ -212,8 +212,17 @@ async function newOrder(db, body, me, now) {
   const more = 'parent' in body, who = more || text(body.who, 24, 'Falta la mesa o el nombre.');
   need(more ? Number.isInteger(body.parent) : ['Mesa', 'Para llevar', 'WhatsApp'].includes(body.source), more ? 'Pedido no válido.' : 'Elige el tipo de pedido.');
   goodRef(body.ref);
+  const table = !more && body.source === 'Mesa'; need(!table || TABLES.includes(who), 'Elige una mesa del 1 al 10.');
   const items = goodItems(body.items);
   const mins = Number.isInteger(body.mins) && body.mins >= 0 && body.mins <= 420 ? body.mins : 15;
+  if (table) for (let i = 0; i < 5; i++) {
+    const r = await tableOrder(db, who, body.ref, items, mins, now) || await insertOrder(db, body, who, items, mins, me, now); if (r) return json(r, 201);
+  }
+  const r = !table && await insertOrder(db, body, who, items, mins, me, now); need(r, table ? CHANGED : 'Solo se puede agregar a un ticket pagado hoy que no tenga nada pendiente.', 409);
+  return json(r, 201);
+}
+async function insertOrder(db, body, who, items, mins, me, now) {
+  const more = 'parent' in body;
   // El precio siempre lo pone el servidor.
   const promos = await promosOn(db, now.day), rows = items.map(i => [i.name, i.qty, priceOn(i.name, promos, now.day), i.note]);
   const total = rows.reduce((s, [, q, p]) => s + q * p, 0);
@@ -221,33 +230,47 @@ async function newOrder(db, body, me, now) {
   const res = await db.batch([
     more ? db.prepare(`INSERT OR IGNORE INTO orders (ref, who, source, created_at, due_at, total, created_by, parent) SELECT ?1, who, source, ?2, ?3, ?4, ?5, id FROM orders p
         WHERE id = ?6 AND parent IS NULL AND status = 'cobrado' AND closed_day = ?7 AND NOT EXISTS (SELECT 1 FROM orders c WHERE c.parent = p.id AND c.status IN ('pendiente', 'listo'))`).bind(body.ref, now.ms, now.ms + mins * 6e4, total, me.id, body.parent, now.day)
-      : db.prepare('INSERT OR IGNORE INTO orders (ref, who, source, created_at, due_at, total, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(body.ref, who, body.source, now.ms, now.ms + mins * 6e4, total, me.id),
+      : db.prepare(`INSERT OR IGNORE INTO orders (ref, who, source, created_at, due_at, total, created_by) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE ?3 <> 'Mesa' OR NOT EXISTS (${OPEN.replace('?', '?2')})`).bind(body.ref, who, body.source, now.ms, now.ms + mins * 6e4, total, me.id),
     ...rows.map(([n, q, p, note]) => db.prepare('INSERT OR IGNORE INTO items (order_id, name, note, qty, price) SELECT id, ?, ?, ?, ? FROM orders WHERE ref = ? AND total = ? AND rev = 0').bind(n, note, q, p, body.ref, total)),
     db.prepare('SELECT id FROM orders WHERE ref = ?').bind(body.ref)
   ]);
-  const saved = res.at(-1).results[0]; need(saved, 'Solo se puede agregar a un ticket pagado hoy que no tenga nada pendiente.', 409);
-  return json({ id: saved.id }, 201);
+  return res.at(-1).results[0] || null;
 }
-/* Agregar, quitar o cambiar productos de un pedido sin cobrar. `rev` es la versión que vio quien lo cambia. */
 const CHANGED = 'Ese pedido ya cambió en otro dispositivo.';
+/* Agregar, quitar o cambiar productos de un pedido sin cobrar. `rev` es la versión que vio quien lo cambia. */
 async function editOrder(db, id, body, now) {
   goodRef(body.ref); need(Number.isInteger(body.rev), 'Pedido no válido.');
+  const r = await rewrite(db, id, body.ref, now, 15, old => goodItems(body.items, old.map(x => x.name)), body.rev);
+  need(r, CHANGED, 409); return json({ ok: 1, back: r.back });
+}
+/* Guarda la lista nueva de un pedido abierto. Devuelve null si ya se cobró, se canceló o no es la versión `rev`.
+   news.refs recuerda los últimos envíos, para que un celular que manda dos veces no agregue doble. */
+async function rewrite(db, id, ref, now, mins, build, rev) {
   const promos = await promosOn(db, now.day);
-  for (let i = 0; i < 4; i++) { // se repite si la parrilla palomeó algo justo en ese momento
-    const [o, l] = await db.batch([db.prepare('SELECT status, done, rev, news FROM orders WHERE id = ?').bind(id), db.prepare('SELECT id, name, note, qty, price FROM items WHERE order_id = ? ORDER BY id').bind(id)]), t = o.results[0];
-    need(t, 'Pedido no válido.'); const news = JSON.parse(t.news);
-    if (t.rev === body.rev + 1 && news.ref === body.ref) return json({ ok: 1 }); // el celular lo mandó dos veces
-    need(t.rev === body.rev && ['pendiente', 'listo'].includes(t.status), CHANGED, 409);
-    const list = goodItems(body.items, l.results.map(x => x.name)), n = amend({ ...t, done: JSON.parse(t.done), news, items: l.results }, list, name => priceOn(name, promos, now.day));
-    const mine = "EXISTS (SELECT 1 FROM orders WHERE id = ?1 AND rev = ?2 AND json_extract(news, '$.ref') = ?3)", rows = JSON.stringify(n.rows.map(r => [r.name, r.note, r.qty, r.price])), j = x => `json_extract(j.value, '$[${x}]')`;
+  for (let i = 0; i < 8; i++) { // se repite si alguien más lo cambió justo en ese momento
+    const [o, l] = await db.batch([db.prepare('SELECT ref, status, done, rev, news FROM orders WHERE id = ?').bind(id), db.prepare('SELECT id, name, note, qty, price FROM items WHERE order_id = ? ORDER BY id').bind(id)]), t = o.results[0];
+    need(t, 'Pedido no válido.'); const news = JSON.parse(t.news), refs = news.refs || [];
+    if (t.ref === ref || refs.includes(ref)) return { back: false };
+    if (rev !== undefined && t.rev !== rev || !['pendiente', 'listo'].includes(t.status)) return null;
+    const n = amend({ ...t, done: JSON.parse(t.done), news, items: l.results }, build(l.results), name => priceOn(name, promos, now.day));
+    const mine = "EXISTS (SELECT 1 FROM orders WHERE id = ?1 AND rev = ?2 AND json_extract(news, '$.refs[#-1]') = ?3)", rows = JSON.stringify(n.rows.map(r => [r.name, r.note, r.qty, r.price])), j = x => `json_extract(j.value, '$[${x}]')`;
     const r = await db.batch([
-      db.prepare('UPDATE orders SET total = ?, status = ?, done = ?, news = ?, rev = rev + 1, due_at = MAX(due_at, ?) WHERE id = ? AND rev = ? AND status = ? AND done = ?').bind(n.total, n.status, JSON.stringify(n.done), JSON.stringify({ ref: body.ref, ...n.news }), n.back ? now.ms + 15 * 6e4 : 0, id, t.rev, t.status, t.done),
-      db.prepare(`DELETE FROM items WHERE order_id = ?1 AND ${mine} AND NOT EXISTS (SELECT 1 FROM json_each(?4) j WHERE ${j(0)} = items.name AND ${j(1)} = items.note)`).bind(id, t.rev + 1, body.ref, rows),
-      db.prepare(`INSERT INTO items (order_id, name, note, qty, price) SELECT ?1, ${[0, 1, 2, 3].map(j)} FROM json_each(?4) j WHERE ${mine} ON CONFLICT (order_id, name, note) DO UPDATE SET qty = excluded.qty`).bind(id, t.rev + 1, body.ref, rows)
+      db.prepare('UPDATE orders SET total = ?, status = ?, done = ?, news = ?, rev = rev + 1, due_at = MAX(due_at, ?) WHERE id = ? AND rev = ? AND status = ? AND done = ?').bind(n.total, n.status, JSON.stringify(n.done), JSON.stringify({ refs: [...refs, ref].slice(-12), ...n.news }), n.back ? now.ms + mins * 6e4 : 0, id, t.rev, t.status, t.done),
+      db.prepare(`DELETE FROM items WHERE order_id = ?1 AND ${mine} AND NOT EXISTS (SELECT 1 FROM json_each(?4) j WHERE ${j(0)} = items.name AND ${j(1)} = items.note)`).bind(id, t.rev + 1, ref, rows),
+      db.prepare(`INSERT INTO items (order_id, name, note, qty, price) SELECT ?1, ${[0, 1, 2, 3].map(j)} FROM json_each(?4) j WHERE ${mine} ON CONFLICT (order_id, name, note) DO UPDATE SET qty = excluded.qty`).bind(id, t.rev + 1, ref, rows)
     ]);
-    if (r[0].meta.changes) return json({ ok: 1, back: n.back });
+    if (r[0].meta.changes) return { back: n.back };
   }
   throw new Fail(409, CHANGED);
+}
+/* Una mesa tiene una sola cuenta abierta: si ya hay, lo nuevo se suma a esa. */
+const OPEN = "SELECT id FROM orders WHERE status IN ('pendiente', 'listo') AND source = 'Mesa' AND who = ?";
+async function tableOrder(db, who, ref, items, mins, now) {
+  // Un reenvío de algo ya sumado, aunque la cuenta se haya cobrado mientras tanto
+  const old = await db.prepare('SELECT id FROM (SELECT id, ref, news FROM orders ORDER BY id DESC LIMIT 200) WHERE ref = ?1 OR EXISTS (SELECT 1 FROM json_each(news, \'$.refs\') j WHERE j.value = ?1)').bind(ref).first(); if (old) return { id: old.id };
+  const open = await db.prepare(OPEN + ' ORDER BY id DESC LIMIT 1').bind(who).first(); if (!open) return null;
+  const r = await rewrite(db, open.id, ref, now, mins, l => { const all = join(l, items); need(all.length <= 40 && all.every(x => x.qty <= 99), 'Esa mesa ya lleva demasiados productos en una cuenta.'); return all; });
+  return r && { id: open.id, joined: true, back: r.back };
 }
 const MOVES = { listo: ['pendiente'], pendiente: ['listo', 'cancelado'], cobrado: ['listo'], cancelado: ['pendiente', 'listo'], regresar: ['cobrado'] };
 async function changeOrder(db, id, body, me, now) {
@@ -268,7 +291,7 @@ async function changeOrder(db, id, body, me, now) {
   if (body.status === 'regresar') need(!await db.prepare("SELECT 1 FROM orders WHERE parent = ? AND status <> 'cancelado'").bind(id).first(), 'A ese ticket ya se le agregaron productos. Ya no se puede deshacer su cobro.', 409);
   // Un cobro o una cancelación solo se deshace el mismo día. Para avanzar, hay que haber visto la última versión del pedido.
   const seen = ['listo', 'cobrado', 'cancelado'].includes(body.status);
-  const r = await db.prepare(`UPDATE orders SET status = ?, closed_day = ?, closed_hour = ?, closed_by = ?, pay = ?${to === 'listo' ? ", news = json_object('ref', json_extract(news, '$.ref'))" : ''} WHERE id = ? AND status IN (${marks}) AND (closed_day IS NULL OR closed_day = ?)${seen ? ' AND rev = ?' : ''}`)
+  const r = await db.prepare(`UPDATE orders SET status = ?, closed_day = ?, closed_hour = ?, closed_by = ?, pay = ?${to === 'listo' ? ", news = json_object('refs', json(COALESCE(json_extract(news, '$.refs'), '[]')))" : ''} WHERE id = ? AND status IN (${marks}) AND (closed_day IS NULL OR closed_day = ?)${seen ? ' AND rev = ?' : ''}`)
     .bind(to, closed ? now.day : null, closed ? Math.floor(now.hour) : null, closed ? me.id : null, paid ? body.pay : null, id, ...from, now.day, ...(seen ? [rev] : [])).run();
   need(r.meta.changes, CHANGED, 409);
   return json({ ok: 1 });

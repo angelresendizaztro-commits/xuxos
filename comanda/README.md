@@ -37,6 +37,10 @@ Dueño > Horario. Cambia la hora de abrir y cerrar de cada día y agrega excepci
 - Un ticket cobrado nunca se modifica. Lo que se le agrega es otro pedido con `parent` = folio del ticket, que se cobra aparte. En pantalla se ven juntos: ya pagado y falta por pagar. Así no cambian la caja, las ventas ni el Excel de lo ya cobrado. En las cuentas, los dos son un solo pedido del día.
 - Solo se agrega a tickets pagados el mismo día. Con un agregado, el cobro del ticket ya no se puede deshacer.
 
+## Mesas
+
+Son 10 y se eligen con botones (`TABLES` en `public/core.js`). Cada mesa tiene una sola cuenta abierta: si ya hay una sin cobrar, lo nuevo se suma a ella, aunque manden varios celulares a la vez, y la parrilla ve qué es nuevo. Al cobrarla o cancelarla, la mesa queda libre. Los pedidos para llevar y de WhatsApp siguen llevando nombre.
+
 ## Mejoras en los tacos
 
 Al tocar un taco se abren sus mejoras (`UPS` en `public/core.js`, salen de `MENU.Mejoras`). El taco mejorado lleva "A quesadilla" al inicio de su nota y la mejora se guarda y se cobra en su renglón de siempre, "Mejora a quesadilla". `fold` los junta en pantalla y el servidor (`cover`) agrega la mejora si falta. Ventas, costos y Excel no cambian.

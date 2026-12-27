@@ -13,6 +13,7 @@ export const MENU = {
 export const WITHOUT = { Tacos: ['cebolla', 'cilantro', 'jitomate', 'salsa'], Hamburguesa: ['cebolla', 'jitomate', 'lechuga', 'queso', 'aderezo'], 'Por kilo': ['cebolla', 'cilantro', 'salsa'] };
 export const PAY = { efectivo: 'Efectivo', tarjeta: 'Tarjeta', transferencia: 'Transferencia' };
 export const NOTE_MAX = 80;
+export const TABLES = Array.from({ length: 10 }, (_, i) => 'Mesa ' + (i + 1));
 export const CATEGORY = Object.fromEntries(Object.entries(MENU).flatMap(([c, l]) => l.map(i => [i[0], c])));
 export const PRICE = Object.fromEntries(Object.values(MENU).flat().map(i => [i[0], i[1]]));
 
@@ -117,6 +118,11 @@ const setUps = (list, qty) => { // qty(la mejora, piezas que tiene, piezas que v
 export const fold = list => setUps(list, (q, n) => Math.max(0, q - n));
 export const unfold = list => setUps(list, (q, n) => q + n);
 export const cover = list => setUps(list, (q, n) => Math.max(q, n)); // ningún taco mejorado se queda sin cobrar su mejora
+/* Suma lo nuevo a lo que ya tenía el pedido. Con `unfold` ya hecho en las dos listas, las mejoras también se suman. */
+export function join(old, more) {
+  const out = new Map(); for (const { name, note, qty } of [...old, ...more]) { const k = lineKey({ name, note }), l = out.get(k); if (l) l.qty += qty; else out.set(k, { name, note, qty }); }
+  return [...out.values()];
+}
 /* Lo que se ve en la parrilla: renglones, lo nuevo y lo que ya no va; y si falta palomear algo. */
 export function kitchen(t) {
   const lines = l => fold((l || []).map(([name, note, qty]) => ({ name, note, qty }))), add = new Map(lines(t.news.add).map(l => [lineKey(l), l.qty])), items = fold(t.items);

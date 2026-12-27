@@ -19,7 +19,7 @@ for (const [m, p, b] of [['GET', 'report?range=semana'], ['GET', 'export?from=20
 await is(ow('PUT', 'goal', { goal: 5000 }, { Origin: 'https://malo.example' }), 403);
 await is(ow('PUT', 'goal', { goal: 6000 }), 200); await is(ow('PUT', 'goal', { goal: -1 }), 400);
 // Pedidos: precio del servidor, sin duplicados
-const R = ref(), o = { who: 'Mesa <b>1</b>', source: 'Mesa', items: [{ name: 'Pastor', qty: 2, note: '' }, { name: 'Pastor', qty: 1, note: 'Sin cebolla' }, { name: 'Refresco', qty: 1, note: '' }], ref: R, total: 1 };
+const R = ref(), o = { who: 'Luis <b>1</b>', source: 'WhatsApp', items: [{ name: 'Pastor', qty: 2, note: '' }, { name: 'Pastor', qty: 1, note: 'Sin cebolla' }, { name: 'Refresco', qty: 1, note: '' }], ref: R, total: 1 };
 const { id } = await is(eq('POST', 'orders', o), 201); assert.equal((await is(eq('POST', 'orders', o), 201)).id, id);
 let st = await is(eq('GET', 'state'), 200); assert.equal(st.tickets.length, 1); assert.equal(st.tickets[0].total, 152); assert.equal(st.tickets[0].items.length, 3); assert.equal(st.me.role, 'equipo');
 for (const items of [{}, [], [null], ...[['Pastor', -1], ['Pastor', 1.5], ['Otro', 1], ['constructor', 1], ['Pastor', 1, 'x'.repeat(81)], ['Pastor', 1, 5]].map(([name, qty, note = '']) => [{ name, qty, note }]), [{ name: 'Pastor', qty: 1, note: '' }, { name: 'Pastor', qty: 1, note: ' ' }]]) await is(eq('POST', 'orders', { ...o, ref: ref(), items }), 400);
@@ -75,7 +75,7 @@ await is(ow('PATCH', `promos/${pr.id}`, {}), 200); assert.equal((await is(eq('GE
   const r2 = ref(), more = (r, items = [L('Asada', 2, 'Sin cilantro')], parent = k.id) => eq('POST', 'orders', { parent, items, ref: r, who: 'Otro', source: 'Otro' });
   for (const p of [null, 'x', 1.5]) await is(more(ref(), undefined, p), 400); await is(more(ref(), undefined, 99999), 409);
   const twice = await Promise.all([more(r2), more(r2), more(ref()), more(ref())]), won = twice.filter(r => r.s === 201); assert.ok(won.length >= 1 && new Set(won.map(r => r.d.id)).size === 1, JSON.stringify(twice));
-  const c = won[0].d.id; t = await get(c); assert.equal(t.parent, k.id); assert.equal(t.who, k.who); assert.equal(t.source, 'Mesa'); assert.equal(t.total, 84); assert.equal(t.paid.length, 1); assert.equal(t.paid[0].total, 93); assert.equal(t.paid[0].items.length, 2);
+  const c = won[0].d.id; t = await get(c); assert.equal(t.parent, k.id); assert.equal(t.who, k.who); assert.equal(t.source, 'WhatsApp'); assert.equal(t.total, 84); assert.equal(t.paid.length, 1); assert.equal(t.paid[0].total, 93); assert.equal(t.paid[0].items.length, 2);
   assert.equal((await rep('dia')).sold, sold + 93); await is(eq('PATCH', `orders/${k.id}`, { status: 'regresar' }), 409); await is(more(ref(), undefined, c), 409);
   await is(put(0, [L('Asada', 2, 'Sin cilantro'), L('Refresco', 1)], ref(), c), 200); t = await get(c); await is(eq('PATCH', `orders/${c}`, { done: t.items.map(i => i.id), rev: 1 }), 200); await is(eq('PATCH', `orders/${c}`, { status: 'listo', rev: 1 }), 200); await is(eq('PATCH', `orders/${c}`, { status: 'cobrado', pay: 'tarjeta', rev: 1 }), 200);
   const a = (await is(eq('GET', 'pagados'), 200)).paid.find(x => x.id === k.id); assert.deepEqual(a.parts.map(p => [p.total, p.pay]), [[93, 'efectivo'], [119, 'tarjeta']]);
@@ -86,10 +86,22 @@ await is(ow('PATCH', `promos/${pr.id}`, {}), 200); assert.equal((await is(eq('GE
 }
 // Mejoras: el servidor siempre cobra la del taco, y la parrilla solo palomea el taco
 {
-  const L = (name, qty, note = '') => ({ name, qty, note }), { id } = await is(eq('POST', 'orders', { who: 'Mesa 30', source: 'Mesa', ref: ref(), items: [L('Pastor', 2, 'A quesadilla'), L('Asada', 1)] }), 201), get = async () => (await is(eq('GET', 'state'), 200)).tickets.find(t => t.id === id);
+  const L = (name, qty, note = '') => ({ name, qty, note }), { id } = await is(eq('POST', 'orders', { who: 'Mesa 10', source: 'Mesa', ref: ref(), items: [L('Pastor', 2, 'A quesadilla'), L('Asada', 1)] }), 201), get = async () => (await is(eq('GET', 'state'), 200)).tickets.find(t => t.id === id);
   let t = await get(); assert.equal(t.total, 2 * (39 + 15) + 42); assert.equal(t.items.find(i => i.name === 'Mejora a quesadilla').qty, 2);
   await is(eq('PUT', `orders/${id}`, { rev: 0, ref: ref(), items: [L('Pastor', 2, 'A quesadilla'), L('Asada', 1, 'A gringa'), L('Mejora a quesadilla', 2), L('Mejora a gringa', 1)] }), 200); t = await get(); assert.equal(t.total, 108 + 72);
   await is(eq('PATCH', `orders/${id}`, { status: 'listo', rev: 1 }), 409); await is(eq('PATCH', `orders/${id}`, { done: t.items.filter(i => i.note).map(i => i.id), rev: 1 }), 200); await is(eq('PATCH', `orders/${id}`, { status: 'listo', rev: 1 }), 200); await is(eq('PATCH', `orders/${id}`, { status: 'cancelado', rev: 1 }), 200);
+}
+// Mesas: del 1 al 10 y una sola cuenta abierta por mesa, aunque manden varios celulares a la vez
+{
+  const L = (name, qty, note = '') => ({ name, qty, note }), send = (items, r = ref(), who = 'Mesa 3') => eq('POST', 'orders', { who, source: 'Mesa', items, ref: r }), open = async () => (await is(eq('GET', 'state'), 200)).tickets.filter(t => t.who === 'Mesa 3');
+  for (const who of ['Mesa 0', 'Mesa 11', 'Mesa', '3', 'mesa 3']) await is(send([L('Asada', 1)], ref(), who), 400);
+  const refs = Array.from({ length: 6 }, ref), all = await Promise.all([...refs, ...refs].map(r => send([L('Asada', 1), L('Pastor', 1, 'A quesadilla')], r))); assert.ok(all.every(r => r.s === 201), JSON.stringify(all.map(r => r.d))); assert.equal(new Set(all.map(r => r.d.id)).size, 1);
+  let [t, ...more] = await open(); assert.equal(more.length, 0); assert.deepEqual(t.items.map(i => i.qty), [6, 6, 6]); assert.equal(t.total, 6 * (42 + 39 + 15));
+  await is(eq('PATCH', `orders/${t.id}`, { done: t.items.map(i => i.id), rev: t.rev }), 200); await is(eq('PATCH', `orders/${t.id}`, { status: 'listo', rev: t.rev }), 200);
+  const late = ref(), j = await is(send([L('Refresco', 1)], late), 201); assert.deepEqual([j.id, j.joined, j.back], [t.id, true, true]); [t] = await open(); assert.equal(t.status, 'pendiente'); assert.deepEqual(t.news.add, [['Refresco', '', 1]]);
+  await is(send([L('Refresco', 95)]), 201); await is(send([L('Refresco', 95)]), 400); [t] = await open(); await is(eq('PATCH', `orders/${t.id}`, { done: t.items.map(i => i.id), rev: t.rev }), 200); await is(eq('PATCH', `orders/${t.id}`, { status: 'listo', rev: t.rev }), 200); await is(eq('PATCH', `orders/${t.id}`, { status: 'cobrado', pay: 'efectivo', rev: t.rev }), 200);
+  assert.equal((await is(send([L('Refresco', 1)], late), 201)).id, t.id); assert.equal((await open()).length, 0); // reenvío tardío: no abre otra cuenta
+  const n = await is(send([L('Asada', 1)]), 201); assert.notEqual(n.id, t.id); await is(eq('PATCH', `orders/${n.id}`, { status: 'cancelado', rev: 0 }), 200); // ya pagada, la mesa empieza de cero
 }
 // Gastos: lista y presupuesto por semana; no mueve ventas ni caja
 {
