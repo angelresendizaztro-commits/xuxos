@@ -42,13 +42,29 @@ Dueño > Horario. Cambia la hora de abrir y cerrar de cada día y agrega excepci
 
 El servidor revisa el permiso en cada solicitud. La sesión dura 12 horas.
 
+## Respaldo
+
+Cada lunes a las 4 AM se copia toda la base a un almacén privado de Cloudflare (KV `xuxos-comanda-respaldo`, `src/respaldo.js`), con dos intentos más a las 5 y 6 AM. Cada copia se guarda un año. No hay dirección pública para bajarla. Incluye usuarios con su contraseña cifrada, así que el archivo no se comparte. El dueño ve la fecha de la última copia en Ajustes y un aviso si pasan más de 8 días.
+
+Para recuperar los datos, siempre en una base nueva, sin tocar la actual:
+
+    npx wrangler kv key list --binding RESPALDO --remote
+    npx wrangler kv key get respaldo-AAAA-MM-DD --binding RESPALDO --remote > respaldo.json
+    node restaurar.mjs respaldo.json > restaurar.sql
+    npx wrangler d1 create xuxos-comanda-restaurada
+    npx wrangler d1 execute xuxos-comanda-restaurada --remote --file restaurar.sql
+
+Después se cambia `database_name` y `database_id` en `wrangler.jsonc` y se publica. Todos vuelven a iniciar sesión. Se pierde lo capturado después de la copia; para un error de los últimos días, D1 Time Travel regresa la base a un minuto exacto.
+
+La copia vive en la misma cuenta de Cloudflare: no protege si se pierde la cuenta.
+
 ## Publicación
 
 Está en https://xuxos-comanda.bot-capacitacion-tecnica.workers.dev, con la base D1 `xuxos-comanda`. Integrar cambios en GitHub no la actualiza; se publica con `npx wrangler deploy`.
 
 La cuenta del dueño se crea una sola vez en `/#instalar` con el código `SETUP_CODE`. Después se borra con `npx wrangler secret delete SETUP_CODE`.
 
-Falta antes de usarla con ventas reales: respaldo programado de la base y plan en papel si se va el internet.
+Falta antes de usarla con ventas reales: plan en papel si se va el internet.
 
 ## Pruebas
 
@@ -56,3 +72,4 @@ Falta antes de usarla con ventas reales: respaldo programado de la base y plan e
     echo SETUP_CODE=codigo-de-prueba > .dev.vars
     npx wrangler d1 execute xuxos-comanda --local --file schema.sql
     npx wrangler dev        # en otra terminal: node test/api.test.mjs, con la base vacía
+    node test/respaldo.test.mjs   # recuperación; se explica en el archivo

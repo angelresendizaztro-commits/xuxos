@@ -150,7 +150,7 @@ async function drawOwner() {
   $('sub').innerHTML = seg([['ventas', 'Ventas'], ['excel', 'Excel'], ['caja', 'Caja'], ['promos', 'Promociones'], ['horario', 'Horario'], ['ajustes', 'Ajustes']], sub, 's');
   const s = sub;
   try {
-    const get = { excel: () => { cutA ||= period('mes', now.day)[0]; cutB ||= now.day; return call('GET', `export?from=${cutA}&to=${cutB}`); }, ventas: () => call('GET', `report?range=${range}&date=${date}`), caja: () => call('GET', 'cash?day=' + (cashDay || now.day)), promos: () => call('GET', 'promos'), horario: load, ajustes: async () => ({ ...await call('GET', 'costs'), ...await call('GET', 'users') }) };
+    const get = { excel: () => { cutA ||= period('mes', now.day)[0]; cutB ||= now.day; return call('GET', `export?from=${cutA}&to=${cutB}`); }, ventas: () => call('GET', `report?range=${range}&date=${date}`), caja: () => call('GET', 'cash?day=' + (cashDay || now.day)), promos: () => call('GET', 'promos'), horario: load, ajustes: async () => ({ ...await call('GET', 'costs'), ...await call('GET', 'users'), ...await call('GET', 'respaldo') }) };
     const data = await get[s]();
     if (s !== sub || !me) return;
     if (s === 'ventas') { rep = data; drawSales(); } else if (s === 'excel') { cutData = data; await drawCut(); } else if (s === 'caja') { box = data; drawCash(); } else if (s === 'promos') drawPromos(data); else if (s === 'horario') drawHours(); else drawSettings(data);
@@ -330,7 +330,7 @@ function drawHours() {
 }
 
 /* Ajustes */
-function drawSettings({ users: list, costs, goal, demo }) {
+function drawSettings({ users: list, costs, goal, demo, backup }) {
   $('own').innerHTML = `<h1>Ajustes</h1>
   <h2>Meta de la semana</h2><form class="box" id="gf"><label>Pesos por semana<input id="goal" inputmode="numeric" maxlength="9" value="${goal.toLocaleString('es-MX')}" required></label><p class="err" role="alert"></p><button class="go">Guardar meta</button></form>
   <h2>Cuánto cuesta preparar cada producto</h2><p class="note">Suma carne, tortilla, verdura y empaque. Deja vacío lo que no sepas.</p>
@@ -342,6 +342,7 @@ function drawSettings({ users: list, costs, goal, demo }) {
   <form class="box" id="uf"><label>Nombre<input id="un" maxlength="40" autocomplete="off" required></label><label>Usuario<input id="uu" maxlength="30" autocapitalize="none" autocomplete="off" required></label>
     <div class="pw"><label>Contraseña, 10 letras o más<input id="uw" type="password" minlength="10" maxlength="100" autocomplete="new-password" required></label><button type="button" class="eye" data-show="uw" aria-pressed="false" aria-label="Mostrar contraseña">Mostrar</button></div>
     <label>Acceso<select id="ur"><option value="equipo">Equipo: pedidos y parrilla</option><option value="dueno">Dueño: todo</option></select></label><p class="err" role="alert"></p><button class="go">Crear usuario</button></form>
+  <h2>Respaldo de tus datos</h2><p class="note">Cada lunes en la madrugada se guarda una copia privada de pedidos, cortes, costos y usuarios. ${backup ? `Última copia: ${shortDay(backup.day)}, con ${backup.orders.toLocaleString('es-MX')} pedidos.` : 'Todavía no hay copias.'}</p>${backup?.late ? '<p class="err" role="alert">La copia de esta semana no se hizo. Avisa a quien instaló la comanda.</p>' : ''}
   ${demo ? `<h2>Empezar con ventas reales</h2><p class="note">Ahora ves ventas de ejemplo. Bórralas antes de vender de verdad, para que no se mezclen.</p>
   <button type="button" class="ghost" id="wipe" style="margin-top:14px">Borrar datos de ejemplo</button>
   <div class="wipe" id="wiping" hidden><p><b>¿Borrar todo y empezar en cero?</b></p><p>Se borran todos los pedidos, cortes y promociones${demo.own ? `, también ${demo.own === 1 ? 'el pedido que capturaron' : `los ${demo.own} pedidos que capturaron`} ustedes` : ''}. Se quedan los usuarios, la meta y los costos que ya corrigieron. No se puede deshacer.</p>

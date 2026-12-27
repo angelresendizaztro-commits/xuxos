@@ -88,6 +88,7 @@ export async function call(method, path, b) {
   if (key === 'PUT cash') { cash[b.day] = { ...b, closed_at: 1 }; return {}; }
   if (key === 'GET costs') return { costs: { ...costs }, goal };
   if (key === 'PUT costs') { for (const [n, c] of Object.entries(b.costs)) if (c === null) delete costs[n]; else costs[n] = c; return {}; }
+  if (key === 'GET respaldo') return { backup: null };
   if (key === 'GET users') return { users: users.map(u => ({ ...u, me: u.id === 1 })) };
   if (key === 'POST users') { users.push({ id: Date.now(), username: b.username, name: b.name, role: b.role, active: 1 }); return {}; }
   if (key === 'PATCH users') { if ('active' in b) users.find(u => u.id === id).active = b.active ? 1 : 0; return {}; }

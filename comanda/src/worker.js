@@ -1,6 +1,7 @@
 import { PRICE, PAY, NOTE_MAX, isDay, addDays, daysIn, before, period, previous, priceOn, report, impact } from '../public/core.js';
 import { setHours, getSchedule, changeWeek, publicHours, wrongWeek, wrongSpecial } from '../public/horario.js';
 import { fillDemo, demoInfo, clearDemo } from './demo.js';
+import { weeklyBackup, lastBackup, LATE } from './respaldo.js';
 
 const HOURS = 12, TRIES = 5, LOCK_MIN = 15, ITER = 100000; // 100,000 es el máximo que permite Cloudflare Workers
 const json = (data, status = 200, extra = {}) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...extra } });
@@ -33,7 +34,8 @@ export default {
       if (e instanceof Fail) return json({ error: e.message }, e.status);
       console.error(e); return json({ error: 'Algo falló. Intenta otra vez.' }, 500);
     }
-  }
+  },
+  async scheduled(_, env) { await weeklyBackup(env.DB, env.RESPALDO, clock()); }
 };
 
 async function api(req, db, env, url) {
@@ -108,6 +110,7 @@ async function api(req, db, env, url) {
   }
   id = path.match(/^promos\/(\d+)$/)?.[1];
   if (m === 'PATCH' && id) { await db.prepare('UPDATE promos SET end = MIN(end, ?) WHERE id = ?').bind(addDays(now.day, -1), +id).run(); return json({ ok: 1 }); }
+  if (path === 'respaldo' && m === 'GET') { const last = await lastBackup(db); return json({ backup: last && { ...last, late: now.ms - last.ms > LATE } }); }
   if (path === 'users' && m === 'GET') return json({ users: (await db.prepare('SELECT id, username, name, role, active FROM users ORDER BY active DESC, role, name').all()).results.map(u => ({ ...u, me: u.id === me.id })) });
   if (path === 'users' && m === 'POST') {
     const username = goodUser(body.username), name = text(body.name, 40, 'Escribe el nombre.'); goodPass(body.pass);
