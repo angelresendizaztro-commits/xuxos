@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setHours, getSchedule, changeWeek, isOpen, publicHours } from '../public/horario.js';
 import { meatNeed, listTotal, spentOf, risesOf, copyOf } from '../public/gastos.js';
-import { period, previous, report, impact, priceOn, move, amend } from '../public/core.js';
+import { period, previous, report, impact, priceOn, move, amend, fold, unfold, cover, kitchen } from '../public/core.js';
 const base = { goal: 6000, items: [], hours: [] };
 test('la semana va de lunes a domingo, también en domingo y cambio de año', () => {
   assert.deepEqual(period('semana', '2026-12-20'), ['2026-12-14', '2026-12-20']); assert.deepEqual(period('semana', '2027-01-01'), ['2026-12-28', '2027-01-03']);
@@ -57,4 +57,11 @@ test('gastos: kilos según lo vendido, totales y precios que cambian', () => {
   const L = (id, name, unit, qty, price, paid = null) => ({ id, grp: 'Carnes', name, unit, qty, price, paid }), list = [L(1, 'Arrachera', 'kg', 3.5, 268), L(2, 'Verdura', 'total', 1, 300, 280)];
   assert.equal(listTotal(list), 938 + 280); assert.equal(spentOf(list), 280); assert.deepEqual(risesOf(list, [L(9, 'Arrachera', 'kg', 4, 250, 1016)]), { 1: 14 });
   assert.deepEqual(copyOf([L(9, 'Arrachera', 'kg', 4, 250, 1016)]), [{ grp: 'Carnes', name: 'Arrachera', unit: 'kg', qty: 4, price: 254 }]);
+});
+test('mejoras: el taco lleva la suya y se cobra en su renglón', () => {
+  const L = (name, qty, note = '') => ({ name, qty, note }), cart = [L('Pastor', 2, 'A quesadilla'), L('Asada', 1, 'A quesadilla. Sin cebolla'), L('Asada', 1), L('Mejora a quesadilla', 1), L('Bistec', 1, 'A gringa')], all = unfold(cart);
+  assert.deepEqual(all.filter(l => l.name.startsWith('Mejora')), [L('Mejora a quesadilla', 4), L('Mejora a gringa', 1)]); assert.deepEqual(fold(all), cart); assert.deepEqual(cover(all), all); assert.deepEqual(cover([L('Pastor', 2, 'A volcán')]), [L('Pastor', 2, 'A volcán'), L('Mejora a volcán', 2)]);
+  assert.deepEqual(fold([L('Refresco', 1, 'A quesadilla'), L('Mejora a quesadilla', 1)]).length, 2); // solo los tacos se mejoran
+  const items = [{ id: 1, ...L('Pastor', 2, 'A quesadilla') }, { id: 2, ...L('Mejora a quesadilla', 2) }], news = { add: [['Pastor', 'A quesadilla', 2], ['Mejora a quesadilla', '', 2]], gone: [['Asada', 'A gringa', 1], ['Mejora a gringa', '', 1]] };
+  const k = kitchen({ items, news, done: [] }); assert.equal(k.items.length, 1); assert.equal(k.add.size, 1); assert.equal(k.gone.length, 1); assert.ok(k.pending); assert.ok(!kitchen({ items, news, done: [1] }).pending);
 });

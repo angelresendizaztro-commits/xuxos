@@ -1,4 +1,4 @@
-import { PRICE, PAY, NOTE_MAX, amend, isDay, addDays, daysIn, before, period, previous, priceOn, report, impact } from '../public/core.js';
+import { PRICE, PAY, NOTE_MAX, amend, cover, kitchen, isDay, addDays, daysIn, before, period, previous, priceOn, report, impact } from '../public/core.js';
 import { setHours, getSchedule, changeWeek, publicHours, wrongWeek, wrongSpecial } from '../public/horario.js';
 import { gastos } from './gastos.js';
 import { fillDemo, demoInfo, clearDemo } from './demo.js';
@@ -203,7 +203,8 @@ async function paidToday(db, day) {
 function goodItems(items, known = []) {
   need(Array.isArray(items) && items.length && items.length <= 40 && items.every(i => i && typeof i.name === 'string' && (Object.hasOwn(PRICE, i.name) || known.includes(i.name)) && Number.isInteger(i.qty) && i.qty > 0 && i.qty <= 99 && typeof i.note === 'string' && i.note.length <= NOTE_MAX && !/[\x00-\x1f]/.test(i.note)), 'Revisa los productos.');
   const list = items.map(({ name, qty, note }) => ({ name, qty, note: note.trim() }));
-  need(new Set(list.map(i => i.name + '\n' + i.note)).size === list.length, 'Hay renglones repetidos.'); return list;
+  need(new Set(list.map(i => i.name + '\n' + i.note)).size === list.length, 'Hay renglones repetidos.');
+  const all = cover(list); need(all.every(i => i.qty <= 99), 'Son demasiadas mejoras en un pedido.'); return all;
 }
 const goodRef = ref => need(typeof ref === 'string' && /^[\w-]{8,40}$/.test(ref), 'Pedido no válido.');
 async function newOrder(db, body, me, now) {
@@ -259,9 +260,8 @@ async function changeOrder(db, id, body, me, now) {
   const to = body.status === 'regresar' ? 'listo' : body.status;
   if (to === 'listo' && body.status === 'listo') {
     // Lo que lleva un cambio, y lo que se agregó después, se palomea antes de poder marcar el pedido listo.
-    const [o, i] = await db.batch([db.prepare('SELECT done, news FROM orders WHERE id = ?').bind(id), db.prepare('SELECT id, name, note FROM items WHERE order_id = ?').bind(id)]);
-    const done = JSON.parse(o.results[0]?.done || '[]'), add = JSON.parse(o.results[0]?.news || '{}').add || [];
-    need(i.results.every(x => done.includes(x.id) || !x.note && !add.some(([n, note]) => n === x.name && note === x.note)), 'Primero revisa y palomea lo marcado.', 409);
+    const [o, i] = await db.batch([db.prepare('SELECT done, news FROM orders WHERE id = ?').bind(id), db.prepare('SELECT id, name, note, qty FROM items WHERE order_id = ?').bind(id)]);
+    need(!kitchen({ done: JSON.parse(o.results[0]?.done || '[]'), news: JSON.parse(o.results[0]?.news || '{}'), items: i.results }).pending, 'Primero revisa y palomea lo marcado.', 409);
   }
   const marks = from.map(() => '?').join(','), paid = to === 'cobrado'; need(!paid || Object.hasOwn(PAY, body.pay), 'Elige cómo pagó.');
   const closed = paid || to === 'cancelado';

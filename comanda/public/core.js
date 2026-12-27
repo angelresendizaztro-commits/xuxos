@@ -16,6 +16,8 @@ export const NOTE_MAX = 80;
 export const CATEGORY = Object.fromEntries(Object.entries(MENU).flatMap(([c, l]) => l.map(i => [i[0], c])));
 export const PRICE = Object.fromEntries(Object.values(MENU).flat().map(i => [i[0], i[1]]));
 
+export const lineKey = l => l.name + '\n' + l.note;
+
 export const DAYS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
 const D = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
 const M = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
@@ -102,9 +104,27 @@ export function impact(p, { days, items, costs = {} }, today) {
   return { before: full(off), during: full(on) };
 }
 
+/* Mejoras. Un taco mejorado lleva "A quesadilla" al inicio de su nota y la mejora se cobra en su renglón de siempre ("Mejora a quesadilla"),
+   así ventas, costos y Excel no cambian. En pantalla se ven juntos: `fold` esconde las mejoras que ya van en un taco y `unfold` las regresa. */
+export const UPS = MENU.Mejoras.map(([name, price]) => ({ name, price, tag: 'A ' + name.slice(9) }));
+export const upOf = l => CATEGORY[l.name] === 'Tacos' && UPS.find(u => l.note === u.tag || l.note.startsWith(u.tag + '. ')) || null;
+const inTacos = (list, u) => list.reduce((s, l) => s + (upOf(l) === u ? l.qty : 0), 0);
+const setUps = (list, qty) => { // qty(la mejora, piezas que tiene, piezas que van en tacos)
+  const out = list.map(l => ({ ...l }));
+  for (const u of UPS) { const n = inTacos(list, u), l = out.find(x => x.name === u.name && !x.note), q = n && qty(l?.qty || 0, n); if (!n) continue; if (l) l.qty = q; else if (q > 0) out.push({ name: u.name, note: '', qty: q }); }
+  return out.filter(l => l.qty > 0);
+};
+export const fold = list => setUps(list, (q, n) => Math.max(0, q - n));
+export const unfold = list => setUps(list, (q, n) => q + n);
+export const cover = list => setUps(list, (q, n) => Math.max(q, n)); // ningún taco mejorado se queda sin cobrar su mejora
+/* Lo que se ve en la parrilla: renglones, lo nuevo y lo que ya no va; y si falta palomear algo. */
+export function kitchen(t) {
+  const lines = l => fold((l || []).map(([name, note, qty]) => ({ name, note, qty }))), add = new Map(lines(t.news.add).map(l => [lineKey(l), l.qty])), items = fold(t.items);
+  return { items, add, gone: lines(t.news.gone), pending: items.some(l => (l.note || add.has(lineKey(l))) && !t.done.includes(l.id)) };
+}
+
 /* Cambia un pedido que ya está en la parrilla. t: el pedido guardado; list: cómo debe quedar [{ name, note, qty }].
    Lo que ya estaba conserva su precio. `add` y `gone` le dicen a la parrilla qué es nuevo y qué ya no va: [producto, nota, piezas]. */
-export const lineKey = l => l.name + '\n' + l.note;
 export function amend(t, list, price) {
   const key = lineKey, was = new Map(t.items.map(i => [key(i), i])), will = new Map(list.map(i => [key(i), i])), ready = t.status === 'listo';
   const marks = l => new Map((ready ? [] : l || []).map(([name, note, n]) => [key({ name, note }), n])), add = marks(t.news.add), gone = marks(t.news.gone);

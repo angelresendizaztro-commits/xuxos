@@ -37,6 +37,10 @@ Dueño > Horario. Cambia la hora de abrir y cerrar de cada día y agrega excepci
 - Un ticket cobrado nunca se modifica. Lo que se le agrega es otro pedido con `parent` = folio del ticket, que se cobra aparte. En pantalla se ven juntos: ya pagado y falta por pagar. Así no cambian la caja, las ventas ni el Excel de lo ya cobrado. En las cuentas, los dos son un solo pedido del día.
 - Solo se agrega a tickets pagados el mismo día. Con un agregado, el cobro del ticket ya no se puede deshacer.
 
+## Mejoras en los tacos
+
+Al tocar un taco se abren sus mejoras (`UPS` en `public/core.js`, salen de `MENU.Mejoras`). El taco mejorado lleva "A quesadilla" al inicio de su nota y la mejora se guarda y se cobra en su renglón de siempre, "Mejora a quesadilla". `fold` los junta en pantalla y el servidor (`cover`) agrega la mejora si falta. Ventas, costos y Excel no cambian.
+
 ## Gastos de la semana
 
 - `budgets` guarda el presupuesto de cada semana (lunes) y `spend` la lista: tipo, producto, cantidad, precio calculado y lo que de verdad se pagó (`paid`). Solo el dueño los ve. No cambian la caja, las ventas ni la ganancia.

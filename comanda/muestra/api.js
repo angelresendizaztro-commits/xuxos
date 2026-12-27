@@ -1,5 +1,5 @@
 // Muestra sin servidor: ventas inventadas, siempre iguales, en memoria. Fecha fija: viernes 18 de diciembre de 2026.
-import { PRICE, amend, isDay, addDays, daysIn, before, total, dow, isOpen, span, period, priceOn, promoOn, report, impact } from './core.js';
+import { PRICE, amend, cover, kitchen, isDay, addDays, daysIn, before, total, dow, isOpen, span, period, priceOn, promoOn, report, impact } from './core.js';
 import { weekOf, meatNeed, wrongWeekDay, wrongLine, wrongPaid, wrongRaw, cleanLine, copyOf } from './gastos.js';
 import { setHours, getSchedule, changeWeek, wrongWeek, wrongSpecial } from './horario.js';
 export const DEMO = true;
@@ -68,12 +68,12 @@ export async function call(method, path, b) {
   if (key === 'POST logout') { me = null; return {}; }
   if (key === 'GET state') return structuredClone({ me, now: now(), hours: getSchedule(), promos: promos.filter(p => p.start <= TODAY && p.end >= TODAY), tickets: tickets.sort((x, y) => x.due_at - y.due_at).map(t => t.parent ? { ...t, paid: partsOf(t.parent) } : t) });
   if (key === 'GET pagados') return structuredClone({ paid: sales.filter(s => s.t && s.day === TODAY && !s.t.parent).map(s => s.t).sort((a, b) => b.id - a.id).map(({ id, who, source }) => ({ id, who, source, parts: partsOf(id) })) });
-  if (key === 'PUT orders') { if (!t || t.rev !== b.rev) clash('Ese pedido ya cambió en otro dispositivo.'); const n = amend(t, b.items, x => priceOn(x, promos, TODAY)), old = t.items; Object.assign(t, { total: n.total, status: n.status, done: n.done, news: n.news, rev: t.rev + 1, due_at: n.back ? Math.max(t.due_at, now().ms + 15 * 6e4) : t.due_at, items: n.rows.map(r => ({ ...r, id: old.find(i => i.name === r.name && i.note === r.note)?.id ?? line++ })) }); return { back: n.back }; }
-  if (key === 'POST orders' && b.parent) { const s = sales.find(x => x.t?.id === b.parent); if (!s || tickets.some(x => x.parent === b.parent)) clash('Solo se puede agregar a un ticket pagado hoy que no tenga nada pendiente.'); return { id: push(s.t.who, s.t.source, b.items, b.mins ?? 15, b.parent) }; }
-  if (key === 'POST orders') return { id: push(b.who, b.source, b.items, b.mins ?? 15) };
+  if (key === 'PUT orders') { if (!t || t.rev !== b.rev) clash('Ese pedido ya cambió en otro dispositivo.'); const n = amend(t, cover(b.items), x => priceOn(x, promos, TODAY)), old = t.items; Object.assign(t, { total: n.total, status: n.status, done: n.done, news: n.news, rev: t.rev + 1, due_at: n.back ? Math.max(t.due_at, now().ms + 15 * 6e4) : t.due_at, items: n.rows.map(r => ({ ...r, id: old.find(i => i.name === r.name && i.note === r.note)?.id ?? line++ })) }); return { back: n.back }; }
+  if (key === 'POST orders' && b.parent) { const s = sales.find(x => x.t?.id === b.parent); if (!s || tickets.some(x => x.parent === b.parent)) clash('Solo se puede agregar a un ticket pagado hoy que no tenga nada pendiente.'); return { id: push(s.t.who, s.t.source, cover(b.items), b.mins ?? 15, b.parent) }; }
+  if (key === 'POST orders') return { id: push(b.who, b.source, cover(b.items), b.mins ?? 15) };
   if (key === 'PATCH orders') {
     if (b.done) { t.done = b.done; return {}; }
-    if (b.status === 'listo' && t.items.some(i => (i.note || t.news.add?.some(([n, x]) => n === i.name && x === i.note)) && !t.done.includes(i.id))) clash('Primero revisa y palomea lo marcado.');
+    if (b.status === 'listo' && kitchen(t).pending) clash('Primero revisa y palomea lo marcado.');
     if (b.status === 'regresar' && [...tickets, ...sales.map(s => s.t || {})].some(x => x.parent === id)) clash('A ese ticket ya se le agregaron productos. Ya no se puede deshacer su cobro.');
     if (b.status === 'cobrado') { t.sale = { day: TODAY, hour: Math.floor(now().hour), total: t.total, items: t.items.map(i => [i.name, i.qty, i.price]) }; t.sale.pay = b.pay; t.sale.t = t; sales.push(t.sale); tickets = tickets.filter(x => x !== t); }
     else if (b.status === 'regresar') { const i = sales.findIndex(s => s.t?.id === id); tickets.push(sales[i].t); sales.splice(i, 1); }

@@ -1,4 +1,4 @@
-import { DAYS, MENU, PRICE, WITHOUT, CATEGORY, NOTE_MAX, PAY, priceOn, lineKey, move, period, shortDay, addDays, daysIn, rangeText } from './core.js';
+import { DAYS, MENU, PRICE, WITHOUT, CATEGORY, NOTE_MAX, PAY, priceOn, lineKey, UPS, upOf, fold, unfold, kitchen, move, period, shortDay, addDays, daysIn, rangeText } from './core.js';
 import { setHours, getSchedule, noticeOf, rangeOf, timeText, KINDS, MSG_MAX, AHEAD } from './horario.js';
 import { weekOf } from './gastos.js';
 import { spendHtml, HOWTO } from './gastos-pantalla.js';
@@ -14,7 +14,7 @@ const hour = ms => new Intl.DateTimeFormat('es-MX', { timeZone: 'America/Mexico_
 const seg = (list, on, attr) => list.map(([v, t]) => `<button type="button" data-${attr}="${v}" aria-pressed="${v === on}">${t}</button>`).join('');
 
 let me = null, now = null, skew = 0, promos = [], tickets = [], view = 'pedir', sub = 'ventas', known = new Set();
-let cat = 'Tacos', type = 'Mesa', cart = [], edit = null, ref = null, sending = false; // cart: renglones { name, qty, note }
+let cat = 'Tacos', type = 'Mesa', cart = [], edit = null, ref = null, upg = null, sending = false; // cart: renglones { name, qty, note }
 let target = null, stash = null, paid = null; // target: el pedido que se está cambiando, o el ticket pagado al que se agrega; stash: lo que estaba sin mandar; paid: pagados hoy, si se están viendo
 let range = 'semana', date = null, by = 'qty', rep = null, paying = 0, cutA = null, cutB = null, cutData = null, cashDay = null, box = null, undo = null, timer = 0;
 let spendWeek = null, spend = null, gopen = null; // Gastos: semana, datos y qué renglón está abierto
@@ -71,19 +71,22 @@ $('nav').onclick = e => { const b = e.target.closest('button'); if (b) { view = 
 
 /* Tomar pedido */
 const cost = n => target?.price[n] ?? priceOn(n, promos, now.day);
+const lineCost = l => cost(l.name) + (upOf(l) ? cost(upOf(l).name) : 0);
+const cartSum = () => money(cart.reduce((s, l) => s + l.qty * lineCost(l), 0));
 const count = n => cart.reduce((s, l) => s + (l.name === n ? l.qty : 0), 0);
 function put(name, note, qty) { // junta renglones iguales y quita los vacíos
   const l = cart.find(x => x.name === name && x.note === note);
   if (l) l.qty = Math.min(99, l.qty + qty); else if (qty > 0) cart.push({ name, note, qty });
   cart = cart.filter(x => x.qty > 0); ref = null;
 }
-const noteOf = e => { const s = e.out.map((x, i) => `${i ? 'sin' : 'Sin'} ${x}`).join(', '), o = e.other.trim(); return (s && o ? `${s}. ${o}` : s || o).slice(0, NOTE_MAX).trim(); };
+const noteOf = e => { const up = e.up ? e.up.tag : '', s = e.out.map((x, i) => `${i ? 'sin' : 'Sin'} ${x}`).join(', '), o = e.other.trim(); return [up, s, o].filter(Boolean).join('. ').slice(0, NOTE_MAX).trim(); };
 const editor = l => `<div class="ed"><p><b>¿Cómo lo quiere?</b></p>
+  ${CATEGORY[l.name] === 'Tacos' ? `<div class="cats">${UPS.map(u => `<button type="button" data-eu="${u.name}" aria-pressed="${edit.up === u}">${u.tag} +${money(cost(u.name))}</button>`).join('')}</div>` : ''}
   ${WITHOUT[CATEGORY[l.name]] ? `<div class="cats">${WITHOUT[CATEGORY[l.name]].map(x => `<button type="button" data-wo="${x}" aria-pressed="${edit.out.includes(x)}">Sin ${x}</button>`).join('')}</div>` : ''}
   <label class="who">Otro cambio<input id="other" maxlength="50" autocomplete="off" placeholder="Bien dorado, salsa aparte" value="${esc(edit.other)}"></label>
   ${l.qty > 1 ? `<div class="how"><span>¿Para cuántos de los ${l.qty}?</span><span class="q"><button type="button" data-h="-1" aria-label="Uno menos">−</button><output>${edit.qty}</output><button type="button" data-h="1" aria-label="Uno más">+</button></span></div>` : ''}
   <button type="button" class="go" data-ok="1">Guardar cambio</button></div>`;
-const list = items => items.map(i => `${i.qty} ${esc(i.name)}${i.note ? ` (${esc(i.note)})` : ''}`).join(', ');
+const list = items => fold(items).map(i => `${i.qty} ${esc(i.name)}${i.note ? ` (${esc(i.note)})` : ''}`).join(', ');
 const sumOf = parts => parts.reduce((s, p) => s + p.total, 0);
 const paidBox = parts => `<div class="was">${parts.map(p => `<p><b>Ya pagado ${money(p.total)}</b> <span>${PAY[p.pay] || ''}</span></p><small>${list(p.items)}</small>`).join('')}</div>`;
 const tableOf = () => { const w = $('who').value.trim(); return w && (type === 'Mesa' ? 'Mesa ' + w.replace(/^mesa\s*/i, '') : w).slice(0, 24); };
@@ -91,7 +94,7 @@ const changed = () => { const m = new Map(target.was.map(l => [lineKey(l), l.qty
 function open(t) { // guarda aparte lo que estaba sin mandar
   stash ||= { cart, type, who: $('who').value }; target = t; cart = (t.was || []).map(l => ({ ...l })); edit = ref = null; view = 'pedir'; drawAll(); scrollTo(0, 0); $('h1p').focus({ preventScroll: true });
 }
-const openEdit = k => open({ kind: 'edit', id: k.id, rev: k.rev, who: k.who, paid: k.paid || [], price: Object.fromEntries(k.items.map(i => [i.name, i.price])), was: k.items.map(({ name, note, qty }) => ({ name, note, qty })) });
+const openEdit = k => open({ kind: 'edit', id: k.id, rev: k.rev, who: k.who, paid: k.paid || [], price: Object.fromEntries(k.items.map(i => [i.name, i.price])), was: fold(k.items).map(({ name, note, qty }) => ({ name, note, qty })) });
 const openAdd = a => { const k = tickets.find(t => t.parent === a.id); k ? openEdit(k) : open({ kind: 'add', id: a.id, who: a.who, paid: a.parts, price: {} }); };
 function leave(to) { ({ cart, type } = stash); $('who').value = stash.who; target = stash = edit = ref = null; view = to; drawAll(); scrollTo(0, 0); }
 function drawSame() { // la misma mesa ya tiene algo en la parrilla
@@ -102,7 +105,7 @@ async function save() { // guarda el pedido cambiado o lo agregado a un ticket p
   const t = target, add = t.kind === 'add', diff = add ? cart.map(l => ({ ...l })) : [...t.was.map(l => ({ ...l, qty: -l.qty })), ...cart.map(l => ({ ...l }))];
   ref ||= crypto.randomUUID(); sending = true; drawOrder();
   try {
-    const r = await (add ? call('POST', 'orders', { parent: t.id, items: cart, mins: +$('mins').value, ref }) : call('PUT', 'orders/' + t.id, { rev: t.rev, items: cart, ref }));
+    const r = await (add ? call('POST', 'orders', { parent: t.id, items: unfold(cart), mins: +$('mins').value, ref }) : call('PUT', 'orders/' + t.id, { rev: t.rev, items: unfold(cart), ref }));
     sending = false; await load(); if (!me) return; leave('parrilla'); if (paid) showPaid();
     toast(add ? `Lo nuevo de ${t.who} ya está en la parrilla, falta cobrarlo` : r.back ? `${t.who} volvió a la parrilla con lo nuevo` : `Se cambió el pedido de ${t.who}`);
   } catch (err) {
@@ -125,10 +128,15 @@ function drawOrder() {
   $('cats').innerHTML = Object.keys(MENU).map(c => `<button type="button" data-c="${c}" aria-pressed="${c === cat}">${c}</button>`).join('');
   $('items').innerHTML = MENU[cat].map(([n, p, img]) => {
     const q = count(n), c = cost(n);
-    return `<div class="it">${img ? `<img src="img/${img}.jpg" alt="">` : ''}<div><b>${n}</b><small>${c < p ? `<strong>${money(c)} promoción</strong>, antes ${money(p)}` : money(p)}</small></div><span class="q">${q ? `<button type="button" data-i="${n}" data-d="-1" aria-label="Quitar ${n}">−</button><output>${q}</output>` : ''}<button type="button" class="plus" data-i="${n}" data-d="1" aria-label="Agregar ${n}">+</button></span></div>`;
+    const taco = cat === 'Tacos', on = taco && upg === n, price = c < p ? `<strong>${money(c)} promoción</strong>, antes ${money(p)}` : money(p), pic = img ? `<img src="img/${img}.jpg" alt="">` : '';
+    const step = (qty, attrs, what) => `<span class="q">${qty ? `<button type="button" ${attrs} data-d="-1" aria-label="Quitar ${what}">−</button><output>${qty}</output>` : ''}<button type="button" class="plus" ${attrs} data-d="1" aria-label="Agregar ${what}">+</button></span>`;
+    if (!taco) return `<div class="it">${pic}<div><b>${n}</b><small>${price}</small></div>${step(q, `data-i="${n}"`, n)}</div>`;
+    const kind = tag => cart.reduce((s, l) => s + (l.name === n && (upOf(l)?.tag || '') === tag ? l.qty : 0), 0), some = UPS.filter(u => kind(u.tag)).map(u => `${kind(u.tag)} ${u.tag.toLowerCase()}`).join(', ');
+    return `<div class="it ${on ? 'on' : ''}"><button type="button" class="tap" data-up="${n}" aria-expanded="${on}">${pic}<span><b>${n}</b><small>${price}</small><em>${some && !on ? some : on ? 'Cerrar mejoras' : 'Toca para mejorarlo'}</em></span></button>${on ? (q ? `<span class="q"><output>${q}</output></span>` : '') : step(q, `data-i="${n}"`, n)}</div>
+    ${on ? `<div class="ups">${[{ tag: '' }, ...UPS].map(u => `<div><span><b>${u.tag || 'Sin mejora'}</b><small>${u.tag ? `${money(c + cost(u.name))}, son ${money(cost(u.name))} más` : money(c)}</small></span>${step(kind(u.tag), `data-un="${n}" data-tag="${u.tag}"`, `${n} ${u.tag || 'sin mejora'}`)}</div>`).join('')}</div>` : ''}`;
   }).join('');
   $('lines').innerHTML = cart.length ? `<h2>${add ? 'Se va a agregar' : target ? 'Así queda el pedido' : 'Repásalo con el cliente'}</h2>${cart.map((l, i) => `<div class="ln"><div><b>${l.qty} ${l.name}</b>${l.note ? `<strong class="no">${esc(l.note)}</strong>` : '<small>Con todo</small>'}</div>${target ? `<span class="q"><button type="button" data-l="${i}" data-d="-1" aria-label="Uno menos de ${l.name}">−</button><button type="button" class="plus" data-l="${i}" data-d="1" aria-label="Uno más de ${l.name}">+</button></span>` : ''}<button type="button" class="ghost" data-e="${i}" aria-expanded="${edit?.i === i}">${edit?.i === i ? 'Cerrar' : 'Cambiar'}</button></div>${edit?.i === i ? editor(l) : ''}`).join('')}` : '';
-  const c = cart.reduce((a, l) => a + l.qty, 0), sum = money(cart.reduce((s, l) => s + l.qty * cost(l.name), 0));
+  const c = cart.reduce((a, l) => a + l.qty, 0), sum = cartSum();
   if (target) {
     const why = !c ? (add ? 'Agrega algo al ticket' : 'Para quitar todo, cancela el pedido') : !add && !changed() ? 'Todavía no cambias nada' : '';
     $('cart').innerHTML = `<button type="button" id="send" ${why || sending ? 'disabled' : ''}><span>${why || (add ? `Agregar a ${esc(target.who)} (${c})` : 'Guardar cambios')}</span><span>${c ? sum : ''}</span></button>`; return;
@@ -139,12 +147,15 @@ $('pedir').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.t) { if (type !== b.dataset.t) $('who').value = ''; type = b.dataset.t; drawOrder(); document.querySelector(`[data-t="${type}"]`).focus(); }
   else if (b.dataset.c) { cat = b.dataset.c; drawOrder(); document.querySelector(`[data-c="${cat}"]`).focus(); }
+  else if (b.dataset.up) { upg = upg === b.dataset.up ? null : b.dataset.up; drawOrder(); document.querySelector(`[data-up="${b.dataset.up}"]`).focus(); }
+  else if (b.dataset.un) { const n = b.dataset.un, d = +b.dataset.d, tag = b.dataset.tag, is = l => l.name === n && (upOf(l)?.tag || '') === tag, l = cart.find(x => is(x) && x.note === tag) || cart.findLast(is); put(n, d > 0 ? tag : l.note, d); edit = null; drawOrder(); document.querySelector(`.plus[data-un="${n}"][data-tag="${tag}"]`).focus(); }
   else if (b.dataset.i) { const i = b.dataset.i, d = +b.dataset.d, l = cart.find(x => x.name === i && !x.note) || cart.findLast(x => x.name === i); put(i, d > 0 ? '' : l.note, d); edit = null; drawOrder(); document.querySelector(`.plus[data-i="${i}"]`).focus(); }
   else if (b.id === 'leave') leave('parrilla');
   else if (b.dataset.join) { const k = tickets.find(t => t.id === +b.dataset.join), extra = cart; if (!k) return; cart = []; $('who').value = ''; openEdit(k); extra.forEach(l => put(l.name, l.note, l.qty)); drawOrder(); }
   else if (b.dataset.l) { const l = cart[+b.dataset.l], d = b.dataset.d; put(l.name, l.note, +d); edit = null; drawOrder(); (document.querySelector(`[data-l="${b.dataset.l}"][data-d="${d}"]`) || $('send')).focus({ preventScroll: true }); }
-  else if (b.dataset.e) { const i = +b.dataset.e, l = cart[i]; if (edit?.i === i) edit = null; else { const all = WITHOUT[CATEGORY[l.name]] || [], parts = l.note.split('. '), out = all.filter(x => new RegExp(`(^|, )sin ${x}(,|$)`, 'i').test(parts[0])); edit = { i, out, other: out.length ? parts.slice(1).join('. ') : l.note, qty: l.note ? l.qty : 1 }; } drawOrder(); document.querySelector(`[data-e="${i}"]`).focus(); }
+  else if (b.dataset.e) { const i = +b.dataset.e, l = cart[i]; if (edit?.i === i) edit = null; else { const all = WITHOUT[CATEGORY[l.name]] || [], up = upOf(l), rest = up ? l.note.slice(up.tag.length + 2) : l.note, parts = rest.split('. '), out = all.filter(x => new RegExp(`(^|, )sin ${x}(,|$)`, 'i').test(parts[0])); edit = { i, up, out, other: out.length ? parts.slice(1).join('. ') : rest, qty: l.note ? l.qty : 1 }; } drawOrder(); document.querySelector(`[data-e="${i}"]`).focus(); }
   else if (b.dataset.wo) { const x = b.dataset.wo; edit.out = edit.out.includes(x) ? edit.out.filter(y => y !== x) : [...edit.out, x]; drawOrder(); document.querySelector(`[data-wo="${x}"]`).focus(); }
+  else if (b.dataset.eu) { const u = UPS.find(x => x.name === b.dataset.eu); edit.up = edit.up === u ? null : u; drawOrder(); document.querySelector(`[data-eu="${u.name}"]`).focus(); }
   else if (b.dataset.h) { edit.qty = Math.max(1, Math.min(cart[edit.i].qty, edit.qty + +b.dataset.h)); drawOrder(); document.querySelector(`[data-h="${b.dataset.h}"]`).focus(); }
   else if (b.dataset.ok) { const l = cart[edit.i], { name, note } = l, q = Math.min(edit.qty, l.qty), n = noteOf(edit); if (n !== note) { put(name, note, -q); put(name, n, q); } edit = null; drawOrder(); $('send').focus({ preventScroll: true }); }
   else if (b.id === 'send') {
@@ -152,7 +163,7 @@ $('pedir').onclick = async e => {
     if (target) return save();
     const who = tableOf(); if (!who) { toast(type === 'Mesa' ? 'Escribe el número de mesa.' : 'Escribe el nombre.'); return $('who').focus(); }
     ref ||= crypto.randomUUID(); sending = true; drawOrder(); // el mismo folio si hay que reintentar
-    try { await call('POST', 'orders', { who, source: type, items: cart, mins: +$('mins').value, ref }); cart = []; ref = null; $('who').value = ''; toast(`${who} ya está en la parrilla`); await load(); }
+    try { await call('POST', 'orders', { who, source: type, items: unfold(cart), mins: +$('mins').value, ref }); cart = []; ref = null; $('who').value = ''; toast(`${who} ya está en la parrilla`); await load(); }
     catch (err) { fail(err); }
     sending = false; if (me) { drawOrder(); drawTickets(); }
   }
@@ -166,10 +177,10 @@ function drawTickets() {
   const t = Date.now() + skew;
   $('when').innerHTML = `<b>${hour(t)}</b><span>${DEMO ? 'Muestra, datos de ejemplo' : esc(me.name)}</span>`;
   const html = tickets.map(k => {
-    const ok = k.status === 'listo', late = t > k.due_at && !ok, isNew = known.size && !known.has(k.id + ':' + k.rev), news = new Map((k.news.add || []).map(([name, note, n]) => [lineKey({ name, note }), n])), gone = k.news.gone || [];
+    const ok = k.status === 'listo', late = t > k.due_at && !ok, isNew = known.size && !known.has(k.id + ':' + k.rev), { items, add: news, gone } = kitchen(k);
     return `<article class="tk ${ok ? 'ok' : ''} ${isNew ? 'new' : ''}"><h3>${esc(k.who)}</h3><div class="m"><span>N.º ${k.id} · ${k.parent ? 'agregado al ' + k.parent : esc(k.source)}</span><span class="${late ? 'late' : ''}">${late ? 'Atrasado' : 'Para las ' + hour(k.due_at)}</span></div>
     ${k.paid?.length ? paidBox(k.paid) : ''}${news.size || gone.length ? '<p class="upd">Pedido modificado</p>' : ''}
-    <ul>${k.items.map(l => { const d = ok || k.done.includes(l.id), n = news.get(lineKey(l)); return `<li class="${l.note ? 'chg' : ''} ${n ? 'add' : ''}"><button type="button" data-n="${k.id}" data-x="${l.id}" aria-pressed="${d}"><b>${l.qty}</b><span>${esc(l.name)}${l.note ? `<strong>${esc(l.note)}</strong>` : ''}${n ? `<em>${n === l.qty ? 'Nuevo' : `${n} más`}</em>` : ''}</span>${l.note || n ? `<i>${d ? '✓ Revisado' : 'Revisar'}</i>` : ''}</button></li>`; }).join('')}${gone.map(([name, note, n]) => `<li class="gone"><b>Ya no va:</b> ${n} ${esc(name)}${note ? ` (${esc(note)})` : ''}</li>`).join('')}</ul>
+    <ul>${items.map(l => { const d = ok || k.done.includes(l.id), n = news.get(lineKey(l)); return `<li class="${l.note ? 'chg' : ''} ${n ? 'add' : ''}"><button type="button" data-n="${k.id}" data-x="${l.id}" aria-pressed="${d}"><b>${l.qty}</b><span>${esc(l.name)}${l.note ? `<strong>${esc(l.note)}</strong>` : ''}${n ? `<em>${n === l.qty ? 'Nuevo' : `${n} más`}</em>` : ''}</span>${l.note || n ? `<i>${d ? '✓ Revisado' : 'Revisar'}</i>` : ''}</button></li>`; }).join('')}${gone.map(({ name, note, qty }) => `<li class="gone"><b>Ya no va:</b> ${qty} ${esc(name)}${note ? ` (${esc(note)})` : ''}</li>`).join('')}</ul>
     ${k.paid?.length ? `<p class="due">Falta por pagar <b>${money(k.total)}</b></p>` : ''}
     ${ok && paying === k.id ? `<p class="how2">¿Cómo pagó ${money(k.total)}?</p><div class="pay">${Object.entries(PAY).map(([v, t]) => `<button type="button" class="act" data-n="${k.id}" data-pay="${v}">${t}</button>`).join('')}</div><button type="button" class="del" data-n="${k.id}" data-back="1">Regresar</button>` : `<button type="button" class="act" data-n="${k.id}">${ok ? 'Cobrar ' + money(k.total) : 'Marcar listo'}</button><button type="button" class="mod" data-n="${k.id}">Agregar o cambiar</button><button type="button" class="del" data-n="${k.id}">${k.paid?.length ? 'Cancelar lo agregado' : 'Cancelar pedido'}</button>`}</article>`;
   }).join('') || '<p class="empty">No hay pedidos pendientes. Manda uno desde Tomar pedido.</p>';
@@ -197,7 +208,7 @@ $('tickets').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   const k = tickets.find(t => t.id === +b.dataset.n); if (!k) return;
   if (b.dataset.x) { if (k.status === 'listo') return; const x = +b.dataset.x; change(k.id, { rev: k.rev, done: k.done.includes(x) ? k.done.filter(d => d !== x) : [...k.done, x] }); return; }
-  if (b.classList.contains('act') && k.status !== 'listo' && k.items.some(l => (l.note || k.news.add?.some(([name, note]) => lineKey({ name, note }) === lineKey(l))) && !k.done.includes(l.id))) return toast('Primero revisa y palomea lo marcado.');
+  if (b.classList.contains('act') && k.status !== 'listo' && kitchen(k).pending) return toast('Primero revisa y palomea lo marcado.');
   if (b.className === 'mod') return openEdit(k);
   if (b.dataset.back) { paying = 0; return drawTickets(); }
   if (k.status === 'listo' && b.className === 'act' && !b.dataset.pay) { paying = k.id; drawTickets(); document.querySelector('[data-pay]')?.focus(); return; }

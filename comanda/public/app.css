@@ -146,3 +146,7 @@ form.line{margin:14px 0}form.line .sum{margin:0;font-weight:700;color:var(--ink)
 .raw{display:grid;grid-template-columns:1fr 96px 96px;gap:8px 12px;align-items:center;max-width:520px;margin-top:12px}.raw small{font-size:13px;color:var(--soft);line-height:1.25}#rf .go{margin-top:6px;max-width:520px}#rd{margin-top:22px}
 @media(min-width:760px){.gl{grid-template-columns:1fr auto auto;align-items:center}.gb{grid-column:auto}.payf{grid-column:1/-1}}
 .acct .cats{margin:0}.acct .cats button{background:#111010;color:var(--gold);border:1px solid #75696a}
+
+/* Mejoras al tocar el taco */
+.it .tap{flex:1;display:flex;align-items:center;gap:12px;background:none;text-align:left;padding:4px 0;font-weight:500;line-height:1.25}.it .tap b{font-weight:700}.it .tap em{display:block;font-style:normal;font-size:14px;font-weight:700;color:var(--gold)}.it .tap small{display:block}.it.on{border-bottom:0}
+.ups{background:var(--up);border-left:6px solid var(--gold);border-radius:12px;padding:4px 10px 4px 14px;margin:0 0 10px}.ups>div{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}.ups>div:last-child{border:0}.ups small{display:block;font-size:14px;color:var(--soft)}.ups .q button:not(.plus){background:#111010}

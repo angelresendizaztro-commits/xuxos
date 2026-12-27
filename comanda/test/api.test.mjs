@@ -84,6 +84,13 @@ await is(ow('PATCH', `promos/${pr.id}`, {}), 200); assert.equal((await is(eq('GE
   assert.deepEqual((await is(ow('GET', 'cash'), 200)).sales, { efectivo: 93, tarjeta: 119 });
   const c2 = (await is(more(ref()), 201)).id; assert.equal((await get(c2)).paid.length, 2); await is(eq('PATCH', `orders/${c2}`, { status: 'cancelado', rev: 0 }), 200); // se puede agregar otra vez, y cancelar solo eso
 }
+// Mejoras: el servidor siempre cobra la del taco, y la parrilla solo palomea el taco
+{
+  const L = (name, qty, note = '') => ({ name, qty, note }), { id } = await is(eq('POST', 'orders', { who: 'Mesa 30', source: 'Mesa', ref: ref(), items: [L('Pastor', 2, 'A quesadilla'), L('Asada', 1)] }), 201), get = async () => (await is(eq('GET', 'state'), 200)).tickets.find(t => t.id === id);
+  let t = await get(); assert.equal(t.total, 2 * (39 + 15) + 42); assert.equal(t.items.find(i => i.name === 'Mejora a quesadilla').qty, 2);
+  await is(eq('PUT', `orders/${id}`, { rev: 0, ref: ref(), items: [L('Pastor', 2, 'A quesadilla'), L('Asada', 1, 'A gringa'), L('Mejora a quesadilla', 2), L('Mejora a gringa', 1)] }), 200); t = await get(); assert.equal(t.total, 108 + 72);
+  await is(eq('PATCH', `orders/${id}`, { status: 'listo', rev: 1 }), 409); await is(eq('PATCH', `orders/${id}`, { done: t.items.filter(i => i.note).map(i => i.id), rev: 1 }), 200); await is(eq('PATCH', `orders/${id}`, { status: 'listo', rev: 1 }), 200); await is(eq('PATCH', `orders/${id}`, { status: 'cancelado', rev: 1 }), 200);
+}
 // Gastos: lista y presupuesto por semana; no mueve ventas ni caja
 {
   const plus = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10), get = async w => is(ow('GET', 'gastos' + (w ? '?week=' + w : '')), 200), cash0 = await is(ow('GET', 'cash'), 200), rep0 = await rep('semana');
