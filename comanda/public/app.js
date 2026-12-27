@@ -324,7 +324,7 @@ async function drawCut() {
   <div class="sheet"><div class="sh"><img src="img/logo.png" alt="" width="116" height="35"><div><b>Reporte de ventas</b><span>${rangeText(d.from, d.to)}</span></div></div>
     <div class="three"><div><b>${money(s.sold)}</b><span>venta</span></div><div><b>${s.orders && s.missing.length === s.products.length ? 'Falta costo' : money(s.profit)}</b><span>ganancia</span></div><div><b>${s.orders.toLocaleString('es-MX')}</b><span>pedidos</span></div></div>
     <button type="button" class="go" id="xls" ${s.orders ? '' : 'disabled'}>${s.orders ? 'Descargar Excel' : 'No hay ventas en estas fechas'}</button></div>
-  <h2>Qué trae el archivo</h2><ul class="has">${['Resumen con gráficas', 'Ventas y meta de cada día', 'Horas y días más fuertes', 'Costo y ganancia por producto', 'Cortes de caja', 'Promociones', 'Hoja para restar tus gastos', 'Cada pedido con su detalle'].map(x => `<li>${x}</li>`).join('')}</ul>
+  <h2>Qué trae el archivo</h2><ul class="has">${['Resumen con gráficas', 'Ventas y meta de cada día', 'Horas y días más fuertes', 'Costo y ganancia por producto', 'Venta de cada mesa', 'Mejoras de cada taco', 'Cortes de caja', 'Promociones', 'Hoja para restar tus gastos', 'Cada pedido con su detalle'].map(x => `<li>${x}</li>`).join('')}</ul>
   <p class="note">Solo cuenta pedidos cobrados. La ganancia usa los costos que están en Ajustes${s.missing.length ? `; falta el de ${s.missing.length === 1 ? '1 producto' : s.missing.length + ' productos'}` : ''}.</p>`;
   if (on === 'xa' || on === 'xb') $(on).focus();
 }

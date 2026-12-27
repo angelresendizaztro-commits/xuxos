@@ -1,12 +1,13 @@
 // Arma el reporte de ventas en Excel. d: datos ya sumados del corte; orders: detalle de pedidos; logo: PNG.
 import { book, cell, range, serial } from './xlsx.js';
-import { PRICE, CATEGORY, PAY, DAYS, daysIn, dow, isOpen, dayGoal, hourSpan, hourText, weekDays, span, weeks, shortDay, rangeText, total, gain } from './core.js';
+import { MENU, TABLES, UPS, upOf, PRICE, CATEGORY, PAY, DAYS, daysIn, dow, isOpen, dayGoal, hourSpan, hourText, weekDays, span, weeks, shortDay, rangeText, total, gain } from './core.js';
 
 const CARBON = '2A211D', ROJO = 'C9283C', ORO = 'FFCC33', FUEGO = 'FF7A1A', HOJA = '1F6B2E', PAPEL = 'FBF7F0', LINEA = 'E6DCCF', GRIS = '6B6059', CLARO = 'FFEBD9', CREMA = 'FFF4D6';
 const PESOS = '"$"#,##0;[Red]-"$"#,##0', CENT = '"$"#,##0.00;[Red]-"$"#,##0.00', DIF = '+"$"#,##0;[Red]-"$"#,##0;"$"0', NUM = '#,##0', PCT = '0.0%', FECHA = 'dd/mm/yyyy', HORA = 'hh:mm';
 const money = n => (n < 0 ? '-$' : '$') + Math.abs(Math.round(n)).toLocaleString('es-MX');
 const pct = n => Math.round(n * 100) + '%';
 const F = (f, v) => ({ f, v });
+const PLAIN = 'Sin mejora', short = u => u.tag[2].toUpperCase() + u.tag.slice(3); // 'A quesadilla' > 'Quesadilla'
 const mon = d => shortDay(d).split(' de ')[1].slice(0, 3);
 
 /* Números del corte. Los usa también la vista previa en pantalla. */
@@ -40,7 +41,7 @@ const diffOf = c => Math.round((c.counted - (c.opening + c.sales - c.spent)) * 1
 export const fileName = d => `XUXOS_ventas_${d.from}${d.to === d.from ? '' : '_a_' + d.to}.xlsx`;
 
 export function report(d, orders, logo) {
-  const s = summary(d), when = rangeText(d.from, d.to), wb = book({ title: `XUXO'S Grill, reporte de ventas. ${when}`, author: "Comanda viva XUXO'S" });
+  const paid = orders.filter(o => o.status === 'cobrado'), s = summary(d), when = rangeText(d.from, d.to), wb = book({ title: `XUXO'S Grill, reporte de ventas. ${when}`, author: "Comanda viva XUXO'S" });
   const H = { bold: true, color: 'FFFFFF', fill: CARBON, wrap: true, align: 'center', bottom: [ORO, 'medium'] }, HL = { ...H, align: 'left', indent: 1 };
   const base = (i, x) => ({ fill: i % 2 ? PAPEL : 'FFFFFF', bottom: [LINEA], ...x }), T = x => ({ bold: true, fill: CREMA, top: [CARBON, 'medium'], bottom: [CARBON, 'medium'], ...x });
   const goalOf = day => Math.round(dayGoal(day, d.goal));
@@ -109,6 +110,9 @@ export function report(d, orders, logo) {
   P.set(pt + 2, 1, 'Puedes corregir el costo por pieza aquí y la ganancia se vuelve a calcular. Para que quede guardado, captúralo también en Ajustes.', { size: 10, color: GRIS, italic: true });
   if (s.products.length) P.filter(r0, 1, pz, 9);
 
+  /* 5. Mesas y mejoras (se llenan al final, porque suman las hojas Pedidos y Detalle) */
+  const B = wb.sheet('Mesas', { cols: [2, 18, 12, 14, 16, 15, 3, ...Array(7).fill(11)], freeze: [6, 0] }), U = wb.sheet('Mejoras', { cols: [2, 28, 14, 13, 13, 15, 14, 14, 2] });
+
   /* 6. Caja */
   const C = wb.sheet('Caja', { cols: [2, 13, 12, 14, 15, 15, 14, 14, 14, 13, 34], freeze: [6, 0], repeat: 5 });
   r0 = banner(C, 10, 'Cortes de caja', sub);
@@ -146,19 +150,72 @@ export function report(d, orders, logo) {
   G.set(g0, 4, 'Cómo usarla', HL); [['Pon solo los gastos de estas mismas fechas.'], ['Si pagas la renta por mes y el corte es de una semana, pon la parte que toca.'], ['Lo que salió de la caja está en la hoja Caja.'], [s.missing.length ? `Falta el costo de ${s.missing.length === 1 ? '1 producto' : s.missing.length + ' productos'}: la ganancia real es menor.` : 'El costo de preparar viene de la hoja Productos.'], ['Este archivo te ayuda a llevar tus cuentas. Para impuestos, revísalo con tu contador.']].forEach(([t], i) => { G.set(g0 + 1 + i, 4, t, { wrap: true, bottom: [LINEA], size: 10, color: GRIS }); G.height(g0 + 1 + i, 30); });
 
   /* 9 y 10. Pedidos y detalle */
-  const O = wb.sheet('Pedidos', { cols: [2, 10, 13, 13, 30, 14, 15, 13, 13, 18], tab: GRIS, freeze: [6, 0], repeat: 5 });
-  r0 = banner(O, 9, 'Pedidos', sub);
-  O.row(r0, 1, ['Folio', 'Fecha', 'Pidió a las', 'Mesa o cliente', 'Tipo', 'Pago', 'Total', 'Estado', 'Cobró'], [H, HL, H, HL, HL, HL, H, HL, HL]).height(r0, 24);
+  const O = wb.sheet('Pedidos', { cols: [2, 10, 13, 13, 24, 13, 14, 15, 13, 13, 18], tab: GRIS, freeze: [6, 0], repeat: 5 });
+  r0 = banner(O, 10, 'Pedidos', sub);
+  O.row(r0, 1, ['Folio', 'Fecha', 'Pidió a las', 'Mesa o cliente', 'Agregado al', 'Tipo', 'Pago', 'Total', 'Estado', 'Cobró'], [H, HL, H, HL, H, HL, HL, H, HL, HL]).height(r0, 24);
   const local = ms => (ms - 6 * 36e5) / 864e5 + 25569;
-  orders.forEach((o, i) => { const r = r0 + 1 + i, off = o.status === 'cancelado', x = off ? { color: '9A3A2E', italic: true } : {}, l = base(i, { indent: 1, align: 'left', ...x }); O.set(r, 1, o.id, base(i, { align: 'center', ...x })).set(r, 2, serial(o.day), base(i, { format: FECHA, indent: 1, align: 'left', ...x })).set(r, 3, o.at ? Math.round(local(o.at) % 1 * 1440) / 1440 : null, base(i, { format: HORA, align: 'center', ...x })).row(r, 4, [o.parent ? `${o.who}, agregado al ${o.parent}` : o.who, o.source, off ? '' : PAY[o.pay] || 'Sin registrar'], l).set(r, 7, o.total, base(i, { format: PESOS, bold: !off, ...x })).set(r, 8, off ? 'Cancelado' : 'Cobrado', l).set(r, 9, o.by, l); });
-  const oz = r0 + Math.max(1, orders.length), ot = oz + 1, OR = c => range(r0 + 1, c, oz, c); if (!orders.length) O.fill(oz, 1, oz, 9, base(0));
-  O.set(ot, 1, 'Total cobrado', T({ indent: 1 })).row(ot, 2, Array(5).fill(null), T()).set(ot, 7, F(`SUMIFS(${OR(7)},${OR(8)},"Cobrado")`, orders.filter(o => o.status === 'cobrado').reduce((x, o) => x + o.total, 0)), T({ format: PESOS })).row(ot, 8, [null, null], T());
-  if (orders.length) O.filter(r0, 1, oz, 9);
-  const N = wb.sheet('Detalle', { cols: [2, 10, 13, 32, 44, 9, 12, 12, 13], tab: GRIS, freeze: [6, 0], repeat: 5 });
-  r0 = banner(N, 8, 'Detalle de lo vendido', sub);
-  N.row(r0, 1, ['Folio', 'Fecha', 'Producto', 'Cambios', 'Piezas', 'Precio', 'Importe', 'Estado'], [H, HL, HL, HL, H, H, H, HL]).height(r0, 24);
-  let n = 0; for (const o of orders) for (const [name, note, qty, price] of o.items) { const r = r0 + 1 + n, l = base(n, { indent: 1, align: 'left' }); N.set(r, 1, o.id, base(n, { align: 'center' })).set(r, 2, serial(o.day), base(n, { format: FECHA, indent: 1, align: 'left' })).row(r, 3, [name, note], l).set(r, 5, qty, base(n, { format: NUM })).set(r, 6, price, base(n, { format: PESOS })).set(r, 7, F(`${cell(r, 5)}*${cell(r, 6)}`, qty * price), base(n, { format: PESOS, bold: true })).set(r, 8, o.status === 'cobrado' ? 'Cobrado' : 'Cancelado', l); n++; }
-  if (n) N.filter(r0, 1, r0 + n, 8);
+  orders.forEach((o, i) => {
+    const r = r0 + 1 + i, off = o.status === 'cancelado', x = off ? { color: '9A3A2E', italic: true } : {}, l = base(i, { indent: 1, align: 'left', ...x }), m = base(i, { align: 'center', ...x });
+    O.set(r, 1, o.id, m).set(r, 2, serial(o.day), base(i, { format: FECHA, indent: 1, align: 'left', ...x })).set(r, 3, o.at ? Math.round(local(o.at) % 1 * 1440) / 1440 : null, base(i, { format: HORA, align: 'center', ...x })).set(r, 4, o.who, l).set(r, 5, o.parent || null, m)
+      .row(r, 6, [o.source, off ? '' : PAY[o.pay] || 'Sin registrar'], l).set(r, 8, o.total, base(i, { format: PESOS, bold: !off, ...x })).set(r, 9, off ? 'Cancelado' : 'Cobrado', l).set(r, 10, o.by, l);
+  });
+  const oz = r0 + Math.max(1, orders.length), ot = oz + 1, OR = c => `${cell(r0 + 1, c, 1)}:${cell(oz, c, 1)}`; if (!orders.length) O.fill(oz, 1, oz, 10, base(0));
+  O.set(ot, 1, 'Total cobrado', T({ indent: 1 })).row(ot, 2, Array(6).fill(null), T()).set(ot, 8, F(`SUMIFS(${OR(8)},${OR(9)},"Cobrado")`, total(paid, 'total')), T({ format: PESOS })).row(ot, 9, [null, null], T());
+  if (orders.length) O.filter(r0, 1, oz, 10);
+  const N = wb.sheet('Detalle', { cols: [2, 10, 13, 32, 14, 40, 9, 12, 12, 13], tab: GRIS, freeze: [6, 0], repeat: 5 });
+  r0 = banner(N, 9, 'Detalle de lo vendido', sub);
+  N.row(r0, 1, ['Folio', 'Fecha', 'Producto', 'Mejora', 'Cambios', 'Piezas', 'Precio', 'Importe', 'Estado'], [H, HL, HL, HL, HL, H, H, H, HL]).height(r0, 24);
+  let n = 0; for (const o of orders) for (const [name, note, qty, price] of o.items) {
+    const r = r0 + 1 + n, l = base(n, { indent: 1, align: 'left' }), u = upOf({ name, note });
+    N.set(r, 1, o.id, base(n, { align: 'center' })).set(r, 2, serial(o.day), base(n, { format: FECHA, indent: 1, align: 'left' })).row(r, 3, [name, u ? short(u) : CATEGORY[name] === 'Tacos' ? PLAIN : '', u ? note.slice(u.tag.length + 2) : note], l)
+      .set(r, 6, qty, base(n, { format: NUM })).set(r, 7, price, base(n, { format: PESOS })).set(r, 8, F(`${cell(r, 6)}*${cell(r, 7)}`, qty * price), base(n, { format: PESOS, bold: true })).set(r, 9, o.status === 'cobrado' ? 'Cobrado' : 'Cancelado', l); n++;
+  }
+  const NR = c => `'Detalle'!${cell(r0 + 1, c, 1)}:${cell(r0 + Math.max(1, n), c, 1)}`; if (!n) N.fill(r0 + 1, 1, r0 + 1, 9, base(0)); else N.filter(r0, 1, r0 + n, 9);
+
+  /* 5a. Mesas: salen de la hoja Pedidos. Lo agregado a un ticket suma a la venta, pero es la misma cuenta. */
+  const PR = c => `'Pedidos'!${OR(c)}`, atTable = paid.filter(o => o.source === 'Mesa'), same = (o, t) => o.who.toLowerCase() === t.toLowerCase(), bills = l => l.filter(o => !o.parent).length;
+  const tables = TABLES.map(t => { const l = atTable.filter(o => same(o, t)); return { name: t, bills: bills(l), sold: total(l, 'total') }; }), others = atTable.filter(o => !TABLES.some(t => same(o, t)));
+  if (others.length) tables.push({ name: 'Otras mesas', bills: bills(others), sold: total(others, 'total') });
+  r0 = banner(B, 13, 'Mesas', sub);
+  B.row(r0, 1, ['Mesa', 'Cuentas', 'Venta', '% de lo vendido en mesas', 'Promedio por cuenta'], [HL, H, H, H, H]).height(r0, 32);
+  const ba = r0 + 1, bz = r0 + tables.length, bt = bz + 1, onTables = total(atTable, 'total'), nBills = bills(atTable);
+  const count = who => `COUNTIFS(${who}${PR(6)},"Mesa",${PR(9)},"Cobrado")-COUNTIFS(${who}${PR(6)},"Mesa",${PR(9)},"Cobrado",${PR(5)},">0")`, money2 = who => `SUMIFS(${PR(8)},${who}${PR(6)},"Mesa",${PR(9)},"Cobrado")`;
+  const share = r => `IF(${cell(bt, 3, 1)}=0,0,${cell(r, 3)}/${cell(bt, 3, 1)})`, mean = r => `IF(${cell(r, 2)}=0,0,${cell(r, 3)}/${cell(r, 2)})`;
+  tables.forEach((t, i) => {
+    const r = ba + i, who = `${PR(4)},${cell(r, 1)},`, rest = i >= TABLES.length;
+    B.set(r, 1, t.name, base(i, { indent: 1, align: 'left', bold: true })).set(r, 2, F(rest ? `${count('')}-SUM(${range(ba, 2, r - 1, 2)})` : count(who), t.bills), base(i, { format: NUM })).set(r, 3, F(rest ? `${money2('')}-SUM(${range(ba, 3, r - 1, 3)})` : money2(who), t.sold), base(i, { format: PESOS, bold: true }))
+      .set(r, 4, F(share(r), onTables ? t.sold / onTables : 0), base(i, { format: PCT })).set(r, 5, F(mean(r), t.bills ? t.sold / t.bills : 0), base(i, { format: PESOS })).height(r, 21);
+  });
+  B.set(bt, 1, 'Total', T({ indent: 1 })).set(bt, 2, F(`SUM(${range(ba, 2, bz, 2)})`, nBills), T({ format: NUM })).set(bt, 3, F(`SUM(${range(ba, 3, bz, 3)})`, onTables), T({ format: PESOS })).set(bt, 4, F(`SUM(${range(ba, 4, bz, 4)})`, onTables ? 1 : 0), T({ format: PCT })).set(bt, 5, F(mean(bt), nBills ? onTables / nBills : 0), T({ format: PESOS })).height(bt, 24);
+  B.set(bt + 2, 1, 'Solo pedidos de mesa ya cobrados. Lo que se agregó a un ticket pagado cuenta como la misma cuenta.', { size: 10, color: GRIS, italic: true });
+  if (onTables) B.chart({ kind: 'col', title: 'Venta por mesa', at: [7, r0, 14, bt + 1], cats: { ref: `'Mesas'!${cell(ba, 1, 1)}:${cell(bz, 1, 1)}`, v: tables.map(t => t.name) }, vals: { ref: `'Mesas'!${cell(ba, 3, 1)}:${cell(bz, 3, 1)}`, v: tables.map(t => t.sold) }, color: ROJO });
+
+  /* 5b. Mejoras: salen de la hoja Detalle */
+  const lines = paid.flatMap(o => o.items.map(([name, note, qty, price]) => ({ name, qty, amount: qty * price, up: upOf({ name, note }) }))), pieces = f => total(lines.filter(f), 'qty');
+  const kinds = [null, ...UPS], tacos = MENU.Tacos.map(([name]) => ({ name, n: kinds.map(u => pieces(l => l.name === name && l.up === u)) })), add = l => l.reduce((x, y) => x + y, 0);
+  r0 = banner(U, 8, 'Mejoras', sub);
+  U.set(r0, 1, 'Cuántos tacos se pidieron con cada mejora', { bold: true, color: CARBON, size: 12 });
+  U.row(r0 + 1, 1, ['Taco', PLAIN, ...UPS.map(short), 'Total de tacos', '% con mejora'], [HL, H, H, H, H, H, H]).height(r0 + 1, 32);
+  const ua = r0 + 2, uz = ua + tacos.length - 1, ut = uz + 1, with1 = r => `IF(${cell(r, 6)}=0,0,SUM(${range(r, 3, r, 5)})/${cell(r, 6)})`, rate = l => add(l) ? (add(l) - l[0]) / add(l) : 0;
+  tacos.forEach((t, i) => {
+    const r = ua + i; U.set(r, 1, t.name, base(i, { indent: 1, align: 'left', bold: true }));
+    t.n.forEach((v, k) => U.set(r, 2 + k, F(`SUMIFS(${NR(6)},${NR(3)},${cell(r, 1)},${NR(4)},${cell(r0 + 1, 2 + k, 1)},${NR(9)},"Cobrado")`, v), base(i, { format: NUM })));
+    U.set(r, 6, F(`SUM(${range(r, 2, r, 5)})`, add(t.n)), base(i, { format: NUM, bold: true })).set(r, 7, F(with1(r), rate(t.n)), base(i, { format: PCT }));
+  });
+  const sums = kinds.map((_, k) => add(tacos.map(t => t.n[k]))); U.set(ut, 1, 'Total', T({ indent: 1 }));
+  [...sums, add(sums)].forEach((v, k) => U.set(ut, 2 + k, F(`SUM(${range(ua, 2 + k, uz, 2 + k)})`, v), T({ format: NUM }))); U.set(ut, 7, F(with1(ut), rate(sums)), T({ format: PCT })).height(ut, 24);
+  const u0 = ut + 3, ups = UPS.map((u, k) => ({ ...u, n: pieces(l => l.name === u.name), amount: total(lines.filter(l => l.name === u.name), 'amount'), known: sums[k + 1], at: s.products.findIndex(p => p.name === u.name) }));
+  U.set(u0, 1, 'Cuánto dejaron las mejoras', { bold: true, color: CARBON, size: 12 });
+  U.row(u0 + 1, 1, ['Mejora', 'Precio de hoy', 'Cobradas', 'Con su taco', 'Sin decir en qué taco', 'Venta', 'Ganancia'], [HL, H, H, H, H, H, H]).height(u0 + 1, 32);
+  ups.forEach((u, i) => {
+    const r = u0 + 2 + i, p = s.products[u.at], sold = `${NR(3)},${cell(r, 1)},${NR(9)},"Cobrado")`, g = p && `'Productos'!${cell(pa + u.at, 8)}`;
+    U.set(r, 1, u.name, base(i, { indent: 1, align: 'left', bold: true })).set(r, 2, u.price, base(i, { format: PESOS })).set(r, 3, F(`SUMIFS(${NR(6)},${sold}`, u.n), base(i, { format: NUM })).set(r, 4, F(cell(ut, 3 + i), u.known), base(i, { format: NUM })).set(r, 5, F(`${cell(r, 3)}-${cell(r, 4)}`, u.n - u.known), base(i, { format: NUM }))
+      .set(r, 6, F(`SUMIFS(${NR(8)},${sold}`, u.amount), base(i, { format: PESOS, bold: true })).set(r, 7, p ? F(`IF(${g}="","Falta costo",${g})`, p.profit ?? 'Falta costo') : 0, base(i, { format: PESOS, align: 'right' }));
+  });
+  const uy = u0 + 1 + ups.length, us = uy + 1, upSold = total(ups, 'amount'), upN = total(ups, 'n'), loose = upN - total(ups, 'known');
+  U.set(us, 1, 'Total', T({ indent: 1 })).set(us, 2, null, T()); [[3, upN], [4, upN - loose], [5, loose], [6, upSold], [7, ups.reduce((x, u) => x + (s.products[u.at]?.profit || 0), 0)]].forEach(([c, v]) => U.set(us, c, F(`SUM(${range(u0 + 2, c, uy, c)})`, v), T({ format: c > 5 ? PESOS : NUM }))); U.height(us, 24);
+  U.set(us + 2, 1, 'La mejora se cobra aparte del taco, así que en Productos y en Detalle va en su propio renglón.', { size: 10, color: GRIS, italic: true });
+  if (loose) U.set(us + 3, 1, 'Sin decir en qué taco: se cobraron desde la pestaña Mejoras o antes de que la comanda guardara el taco.', { size: 10, color: GRIS, italic: true });
 
   /* Resumen */
   for (let r = 0; r < 4; r++) R.fill(r, 0, r, 13, { fill: ROJO });
@@ -175,7 +232,10 @@ export function report(d, orders, logo) {
   kpi.forEach(([t, v, f], i) => { const c = 1 + i * 2, line = [tone[i], 'thick']; R.merge(6, c, 6, c + 1, t, { size: 10, color: GRIS, bold: true, fill: PAPEL, top: line, align: 'center' }).merge(7, c, 7, c + 1, v, { size: 20, bold: true, color: tone[i], fill: PAPEL, format: f, align: 'center', bottom: [LINEA] }); });
   R.height(6, 24).height(7, 36).height(8, 12);
   R.merge(9, 1, 9, 12, 'Lo más importante', { size: 14, bold: true, color: CARBON, bottom: [ORO, 'medium'] }).height(9, 26);
-  let rr = 10; for (const t of findings(d, s)) R.merge(rr, 1, rr, 12, t, { indent: 1, wrap: true, bottom: [LINEA], align: 'left' }).height(rr++, 22);
+  const bestTable = tables.slice(0, TABLES.length).reduce((x, t) => t.sold > x.sold ? t : x), bestUp = ups.reduce((x, u) => u.n > x.n ? u : x), extra = [];
+  if (bestTable.sold) extra.push(`La ${bestTable.name} fue la que más vendió: ${money(bestTable.sold)} en ${bestTable.bills === 1 ? '1 cuenta' : bestTable.bills + ' cuentas'}.`);
+  if (upN) extra.push(`${upN === 1 ? 'Se cobró 1 mejora' : `Se cobraron ${upN} mejoras`} por ${money(upSold)}. La más pedida fue ${short(bestUp).toLowerCase()}.`);
+  let rr = 10; for (const t of [...findings(d, s), ...extra]) R.merge(rr, 1, rr, 12, t, { indent: 1, wrap: true, bottom: [LINEA], align: 'left' }).height(rr++, 22);
   R.height(rr++, 12);
   // Tablas cortas y gráficas
   const byWeek = list.length > 45, cats = byWeek ? { ref: `'Ventas por día'!${cell(a, 12, 1)}:${cell(a + wk.length - 1, 12, 1)}`, v: [] } : null, chartA = rr;
@@ -199,9 +259,9 @@ export function report(d, orders, logo) {
   }
   rr += 5;
   R.merge(rr, 1, rr, 12, 'Qué hay en este archivo', { size: 14, bold: true, color: CARBON, bottom: [ORO, 'medium'] }).height(rr, 26);
-  [['Ventas por día', 'Venta, formas de pago, meta y ganancia de cada día'], ['Días y horas', 'A qué hora y qué día se vende más'], ['Productos', 'Piezas, venta, costo, ganancia y margen de cada producto'], ['Caja', 'Cortes guardados y si cuadraron'], ['Promociones', 'Qué dejó cada promoción'], ['Mis cuentas', 'Para restar renta, sueldos y otros gastos'], ['Pedidos', 'Cada pedido con su folio, hora y pago'], ['Detalle', 'Cada producto vendido, con sus cambios']]
-    .forEach(([t, x], i) => { const r = rr + 1 + i; R.merge(r, 1, r, 3, t, { bold: true, color: CARBON, indent: 1, align: 'left', bottom: [LINEA] }).merge(r, 4, r, 12, x, { color: GRIS, align: 'left', bottom: [LINEA] }).link(r, 1, `'${t}'!A1`); });
-  rr += 10; R.merge(rr, 1, rr + 1, 12, `Cuenta solo pedidos cobrados. La ganancia es la venta menos el costo de preparar, con los costos capturados hoy; no resta renta, sueldos ni otros gastos.${d.to === d.now.day ? ' El corte incluye el día de hoy hasta la hora indicada arriba.' : ''}`, { size: 10, italic: true, color: GRIS, wrap: true, valign: 'top', align: 'left' });
+  [['Ventas por día', 'Venta, pagos, meta y ganancia de cada día'], ['Días y horas', 'A qué hora y qué día se vende más'], ['Productos', 'Piezas, venta, costo y ganancia de cada uno'], ['Mesas', 'Cuentas, venta y promedio de cada mesa'], ['Mejoras', 'Qué tacos se mejoraron y cuánto dejó'], ['Caja', 'Cortes guardados y si cuadraron'], ['Promociones', 'Qué dejó cada promoción'], ['Mis cuentas', 'Para restar renta, sueldos y otros gastos'], ['Pedidos', 'Cada pedido con su folio, hora y pago'], ['Detalle', 'Cada producto vendido, con sus cambios']]
+    .forEach(([t, x], i) => { const r = rr + 1 + i % 5, c = i < 5 ? 1 : 7; R.merge(r, c, r, c + 1, t, { bold: true, color: CARBON, indent: 1, align: 'left', bottom: [LINEA] }).merge(r, c + 2, r, c + 5, x, { size: 10, color: GRIS, align: 'left', bottom: [LINEA] }).link(r, c, `'${t}'!A1`); });
+  rr += 7; R.merge(rr, 1, rr + 1, 12, `Cuenta solo pedidos cobrados. La ganancia es la venta menos el costo de preparar, con los costos capturados hoy; no resta renta, sueldos ni otros gastos.${d.to === d.now.day ? ' El corte incluye el día de hoy hasta la hora indicada arriba.' : ''}`, { size: 10, italic: true, color: GRIS, wrap: true, valign: 'top', align: 'left' });
   R.height(rr, 18).height(rr + 1, 18);
   return wb;
 }

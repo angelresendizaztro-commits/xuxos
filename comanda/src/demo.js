@@ -1,6 +1,6 @@
 // Datos de ejemplo para enseñar la comanda. Se activan con demo.sql y se borran desde Ajustes.
 // Mientras estén activos se completan solos hasta la hora actual, para que la demostración nunca se vea vieja.
-import { addDays, dow, isOpen, span, priceOn, promoOn } from '../public/core.js';
+import { CATEGORY, UPS, addDays, dow, isOpen, span, priceOn, promoOn } from '../public/core.js';
 import { weekOf, planned, meatNeed } from '../public/gastos.js';
 import { meatSold, getRaw } from './gastos.js';
 
@@ -16,6 +16,13 @@ const promosFor = today => [
 const at = (day, hour) => Date.parse(day + 'T00:00:00-06:00') + hour * 36e5; // Querétaro no cambia de horario
 const random = text => { let s = 144; for (const c of text) s = (s * 31 + c.charCodeAt(0)) % 2147483647; for (let i = 0; i < 5; i++) s = s * 16807 % 2147483647; return () => (s = s * 16807 % 2147483647) / 2147483647; };
 
+/* La mejora va con su taco, igual que cuando se toma el pedido. No cambia lo que se cobra. */
+function onTacos(rows) {
+  return UPS.reduce((list, u) => {
+    let n = list.find(r => r[0] === u.name)?.[1] || 0;
+    return !n ? list : list.flatMap(r => { const [name, qty, price, note] = r, k = CATEGORY[name] === 'Tacos' && !note ? Math.min(n, qty) : 0; n -= k; return k ? [[name, k, price, u.tag], ...(qty > k ? [[name, qty - k, price]] : [])] : [r]; });
+  }, rows);
+}
 export function salesOf(day, promos) {
   if (!isOpen(day)) return [];
   const rand = random(day), pick = list => { let x = rand() * list.reduce((s, i) => s + i[1], 0); for (const i of list) if ((x -= i[1]) < 0) return i[0]; return list[0][0]; };
@@ -25,7 +32,7 @@ export function salesOf(day, promos) {
     const items = {};
     for (let k = 2 + rand() * 2 | 0; k--;) { const n = pick(pop); items[n] = (items[n] || 0) + (n.includes('kg') || n.startsWith('Hamb') ? 1 : 1 + (rand() * 2 | 0)); }
     const rows = Object.entries(items).map(([n, q]) => [n, q, priceOn(n, promos, day)]), total = rows.reduce((s, [, q, p]) => s + q * p, 0), source = pick(WHO);
-    out.push({ rows, total, source, who: source === 'Mesa' ? 'Mesa ' + (1 + (rand() * 8 | 0)) : pick([['Mariana', 1], ['Luis', 1], ['Sofía', 1], ['Jorge', 1]]), hour: 15 + pick(WHEN.map((w, i) => [i, w])) + rand() * .98, pay: pick(HOW), status: rand() < .015 ? 'cancelado' : 'cobrado' });
+    out.push({ rows: onTacos(rows), total, source, who: source === 'Mesa' ? 'Mesa ' + (1 + (rand() * 10 | 0)) : pick([['Mariana', 1], ['Luis', 1], ['Sofía', 1], ['Jorge', 1]]), hour: 15 + pick(WHEN.map((w, i) => [i, w])) + rand() * .98, pay: pick(HOW), status: rand() < .015 ? 'cancelado' : 'cobrado' });
     left -= total;
   }
   return out.sort((a, b) => a.hour - b.hour);

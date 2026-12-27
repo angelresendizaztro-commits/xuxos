@@ -12,7 +12,7 @@ Pedidos, parrilla y ventas de XUXO'S. Es un sistema aparte de la página públic
 
 ## Excel
 
-Dueño > Excel. Se elige de qué fecha a qué fecha, hasta 366 días, y se descarga. Lleva resumen, ventas por día, días y horas, productos, caja, promociones, una hoja para restar gastos, pedidos y detalle. Solo el dueño puede bajarlo.
+Dueño > Excel. Se elige de qué fecha a qué fecha, hasta 366 días, y se descarga. Lleva resumen, ventas por día, días y horas, productos, mesas, mejoras de cada taco, caja, promociones, una hoja para restar gastos, pedidos y detalle. Solo el dueño puede bajarlo.
 
 ## Horario
 
