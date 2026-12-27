@@ -32,12 +32,14 @@
 <nav id="nav" aria-label="Pantallas" hidden></nav>
 <main id="app" hidden>
   <section id="pedir" aria-labelledby="h1p">
-    <h1 id="h1p">Tomar pedido</h1>
+    <h1 id="h1p" tabindex="-1">Tomar pedido</h1>
+    <div id="acct" class="acct" hidden></div>
     <div class="seg" id="type" role="group" aria-label="Tipo de pedido"></div>
-    <div class="row">
-      <label class="who"><span id="wl"></span><input id="who" maxlength="24" autocomplete="off"></label>
+    <div class="row" id="data">
+      <label class="who" id="wb"><span id="wl"></span><input id="who" maxlength="24" autocomplete="off"></label>
       <label class="who">Listo en<select id="mins"><option value="10">10 min</option><option value="15" selected>15 min</option><option value="25">25 min</option><option value="40">40 min</option><option value="60">1 hora</option></select></label>
     </div>
+    <div id="same" aria-live="polite"></div>
     <div id="cats" class="cats" role="group" aria-label="Menú"></div>
     <div id="items"></div>
     <div id="lines"></div>
@@ -47,6 +49,8 @@
     <h1 id="h1k">Parrilla</h1>
     <div class="rail" aria-hidden="true"></div>
     <div id="tickets"></div>
+    <button type="button" class="ghost" id="pt" aria-expanded="false" aria-controls="paid">Ver pagados hoy</button>
+    <div id="paid" class="tks" hidden></div>
   </section>
   <section id="dueno" aria-label="Dueño">
     <div class="cats sub" id="sub" role="group" aria-label="Secciones del dueño"></div>

@@ -1,4 +1,4 @@
-import { DAYS, MENU, PRICE, WITHOUT, CATEGORY, NOTE_MAX, PAY, priceOn, move, period, shortDay, addDays, daysIn, rangeText } from './core.js';
+import { DAYS, MENU, PRICE, WITHOUT, CATEGORY, NOTE_MAX, PAY, priceOn, lineKey, move, period, shortDay, addDays, daysIn, rangeText } from './core.js';
 import { setHours, getSchedule, noticeOf, rangeOf, timeText, KINDS, MSG_MAX, AHEAD } from './horario.js';
 import { call, DEMO } from './api.js';
 
@@ -13,6 +13,7 @@ const seg = (list, on, attr) => list.map(([v, t]) => `<button type="button" data
 
 let me = null, now = null, skew = 0, promos = [], tickets = [], view = 'pedir', sub = 'ventas', known = new Set();
 let cat = 'Tacos', type = 'Mesa', cart = [], edit = null, ref = null, sending = false; // cart: renglones { name, qty, note }
+let target = null, stash = null, paid = null; // target: el pedido que se está cambiando, o el ticket pagado al que se agrega; stash: lo que estaba sin mandar; paid: pagados hoy, si se están viendo
 let range = 'semana', date = null, by = 'qty', rep = null, paying = 0, cutA = null, cutB = null, cutData = null, cashDay = null, box = null, undo = null, timer = 0;
 
 /* Mostrar u ocultar lo escrito en una contraseña */
@@ -37,7 +38,7 @@ async function enter(path, body) {
 }
 $('lf').onsubmit = e => { e.preventDefault(); if (DEMO) return; const b = { username: $('lu').value, pass: $('lp').value }; first ? enter('setup', { ...b, name: $('fn').value, code: $('fc').value }) : enter('login', b); };
 $('exit').onclick = async () => { try { await call('POST', 'logout', {}); } catch (e) { return toast(e.message); } out(); };
-function out() { me = null; cutA = cutB = cutData = null; $('sample').hidden = true; rep = null; tickets = []; cart = []; edit = null; known.clear(); $('own').innerHTML = ''; $('tickets').innerHTML = ''; $('login').hidden = false; for (const i of ['nav', 'app', 'exit']) $(i).hidden = true; $('when').textContent = ''; $('toast').classList.remove('on'); }
+function out() { me = null; cutA = cutB = cutData = null; $('sample').hidden = true; rep = null; tickets = []; cart = []; edit = target = stash = paid = null; known.clear(); $('paid').innerHTML = ''; $('paid').hidden = true; $('own').innerHTML = ''; $('tickets').innerHTML = ''; $('login').hidden = false; for (const i of ['nav', 'app', 'exit']) $(i).hidden = true; $('when').textContent = ''; $('toast').classList.remove('on'); }
 async function start() {
   await load(); if (!me) return;
   $('login').hidden = true; for (const i of ['nav', 'app', 'exit']) $(i).hidden = false;
@@ -66,7 +67,7 @@ function drawAll() {
 $('nav').onclick = e => { const b = e.target.closest('button'); if (b) { view = b.dataset.v; drawAll(); scrollTo(0, 0); } };
 
 /* Tomar pedido */
-const cost = n => priceOn(n, promos, now.day);
+const cost = n => target?.price[n] ?? priceOn(n, promos, now.day);
 const count = n => cart.reduce((s, l) => s + (l.name === n ? l.qty : 0), 0);
 function put(name, note, qty) { // junta renglones iguales y quita los vacíos
   const l = cart.find(x => x.name === name && x.note === note);
@@ -79,7 +80,43 @@ const editor = l => `<div class="ed"><p><b>¿Cómo lo quiere?</b></p>
   <label class="who">Otro cambio<input id="other" maxlength="50" autocomplete="off" placeholder="Bien dorado, salsa aparte" value="${esc(edit.other)}"></label>
   ${l.qty > 1 ? `<div class="how"><span>¿Para cuántos de los ${l.qty}?</span><span class="q"><button type="button" data-h="-1" aria-label="Uno menos">−</button><output>${edit.qty}</output><button type="button" data-h="1" aria-label="Uno más">+</button></span></div>` : ''}
   <button type="button" class="go" data-ok="1">Guardar cambio</button></div>`;
+const list = items => items.map(i => `${i.qty} ${esc(i.name)}${i.note ? ` (${esc(i.note)})` : ''}`).join(', ');
+const sumOf = parts => parts.reduce((s, p) => s + p.total, 0);
+const paidBox = parts => `<div class="was">${parts.map(p => `<p><b>Ya pagado ${money(p.total)}</b> <span>${PAY[p.pay] || ''}</span></p><small>${list(p.items)}</small>`).join('')}</div>`;
+const tableOf = () => { const w = $('who').value.trim(); return w && (type === 'Mesa' ? 'Mesa ' + w.replace(/^mesa\s*/i, '') : w).slice(0, 24); };
+const changed = () => { const m = new Map(target.was.map(l => [lineKey(l), l.qty])); return cart.length !== m.size || cart.some(l => m.get(lineKey(l)) !== l.qty); };
+function open(t) { // guarda aparte lo que estaba sin mandar
+  stash ||= { cart, type, who: $('who').value }; target = t; cart = (t.was || []).map(l => ({ ...l })); edit = ref = null; view = 'pedir'; drawAll(); scrollTo(0, 0); $('h1p').focus({ preventScroll: true });
+}
+const openEdit = k => open({ kind: 'edit', id: k.id, rev: k.rev, who: k.who, paid: k.paid || [], price: Object.fromEntries(k.items.map(i => [i.name, i.price])), was: k.items.map(({ name, note, qty }) => ({ name, note, qty })) });
+const openAdd = a => { const k = tickets.find(t => t.parent === a.id); k ? openEdit(k) : open({ kind: 'add', id: a.id, who: a.who, paid: a.parts, price: {} }); };
+function leave(to) { ({ cart, type } = stash); $('who').value = stash.who; target = stash = edit = ref = null; view = to; drawAll(); scrollTo(0, 0); }
+function drawSame() { // la misma mesa ya tiene algo en la parrilla
+  const w = !target && tableOf().toLowerCase(), k = w && tickets.find(t => t.who.toLowerCase() === w), html = k ? `<div class="acct"><p><b>${esc(k.who)} ya tiene un pedido en la parrilla</b><span>N.º ${k.id}: ${list(k.items)}</span></p><button type="button" class="ghost" data-join="${k.id}">Agregar a ese pedido</button></div>` : '';
+  if ($('same').innerHTML !== html) $('same').innerHTML = html;
+}
+async function save() { // guarda el pedido cambiado o lo agregado a un ticket pagado
+  const t = target, add = t.kind === 'add', diff = add ? cart.map(l => ({ ...l })) : [...t.was.map(l => ({ ...l, qty: -l.qty })), ...cart.map(l => ({ ...l }))];
+  ref ||= crypto.randomUUID(); sending = true; drawOrder();
+  try {
+    const r = await (add ? call('POST', 'orders', { parent: t.id, items: cart, mins: +$('mins').value, ref }) : call('PUT', 'orders/' + t.id, { rev: t.rev, items: cart, ref }));
+    sending = false; await load(); if (!me) return; leave('parrilla'); if (paid) showPaid();
+    toast(add ? `Lo nuevo de ${t.who} ya está en la parrilla, falta cobrarlo` : r.back ? `${t.who} volvió a la parrilla con lo nuevo` : `Se cambió el pedido de ${t.who}`);
+  } catch (err) {
+    sending = false; if (err.status !== 409) { fail(err); if (me) drawOrder(); return; }
+    // Alguien más lo cambió: se toma lo último y se vuelve a poner encima lo que faltaba guardar.
+    await load(); if (!me) return;
+    const k = tickets.find(x => add ? x.parent === t.id : x.id === t.id);
+    if (!k) { leave('parrilla'); return toast(add ? err.message : `El pedido de ${t.who} ya se cobró o se canceló. Si ya se pagó, agrégale desde Pagados hoy.`); }
+    openEdit(k); diff.forEach(l => put(l.name, l.note, l.qty)); drawOrder(); toast('Alguien más cambió ese pedido. Ya está actualizado: revísalo y guarda otra vez.');
+  }
+}
 function drawOrder() {
+  const add = target?.kind === 'add';
+  $('h1p').textContent = !target ? 'Tomar pedido' : add ? 'Agregar a ticket pagado' : 'Cambiar pedido';
+  $('type').hidden = $('wb').hidden = !!target; $('data').hidden = !!target && !add; $('acct').hidden = !target;
+  $('acct').innerHTML = target ? `<p><b>${esc(target.who)}</b><span>${add ? 'Lo que agregues se cobra aparte.' : 'Agrega, quita o cambia productos y guarda. Es la misma cuenta.'}</span></p>${target.paid.length ? paidBox(target.paid) : ''}<button type="button" class="ghost" id="leave">Salir sin guardar</button>` : '';
+  drawSame();
   $('type').innerHTML = seg([['Mesa', 'Mesa'], ['Para llevar', 'Para llevar'], ['WhatsApp', 'WhatsApp']], type, 't');
   $('wl').textContent = type === 'Mesa' ? 'Número de mesa' : 'Nombre';
   $('cats').innerHTML = Object.keys(MENU).map(c => `<button type="button" data-c="${c}" aria-pressed="${c === cat}">${c}</button>`).join('');
@@ -87,31 +124,38 @@ function drawOrder() {
     const q = count(n), c = cost(n);
     return `<div class="it">${img ? `<img src="img/${img}.jpg" alt="">` : ''}<div><b>${n}</b><small>${c < p ? `<strong>${money(c)} promoción</strong>, antes ${money(p)}` : money(p)}</small></div><span class="q">${q ? `<button type="button" data-i="${n}" data-d="-1" aria-label="Quitar ${n}">−</button><output>${q}</output>` : ''}<button type="button" class="plus" data-i="${n}" data-d="1" aria-label="Agregar ${n}">+</button></span></div>`;
   }).join('');
-  $('lines').innerHTML = cart.length ? `<h2>Repásalo con el cliente</h2>${cart.map((l, i) => `<div class="ln"><div><b>${l.qty} ${l.name}</b>${l.note ? `<strong class="no">${esc(l.note)}</strong>` : '<small>Con todo</small>'}</div><button type="button" class="ghost" data-e="${i}" aria-expanded="${edit?.i === i}">${edit?.i === i ? 'Cerrar' : 'Cambiar'}</button></div>${edit?.i === i ? editor(l) : ''}`).join('')}` : '';
-  const c = cart.reduce((a, l) => a + l.qty, 0);
-  $('cart').innerHTML = `<button type="button" id="send" ${c && !sending ? '' : 'disabled'}><span>${c ? `Mandar a la parrilla (${c})` : 'Agrega algo al pedido'}</span><span>${c ? money(cart.reduce((s, l) => s + l.qty * cost(l.name), 0)) : ''}</span></button>`;
+  $('lines').innerHTML = cart.length ? `<h2>${add ? 'Se va a agregar' : target ? 'Así queda el pedido' : 'Repásalo con el cliente'}</h2>${cart.map((l, i) => `<div class="ln"><div><b>${l.qty} ${l.name}</b>${l.note ? `<strong class="no">${esc(l.note)}</strong>` : '<small>Con todo</small>'}</div>${target ? `<span class="q"><button type="button" data-l="${i}" data-d="-1" aria-label="Uno menos de ${l.name}">−</button><button type="button" class="plus" data-l="${i}" data-d="1" aria-label="Uno más de ${l.name}">+</button></span>` : ''}<button type="button" class="ghost" data-e="${i}" aria-expanded="${edit?.i === i}">${edit?.i === i ? 'Cerrar' : 'Cambiar'}</button></div>${edit?.i === i ? editor(l) : ''}`).join('')}` : '';
+  const c = cart.reduce((a, l) => a + l.qty, 0), sum = money(cart.reduce((s, l) => s + l.qty * cost(l.name), 0));
+  if (target) {
+    const why = !c ? (add ? 'Agrega algo al ticket' : 'Para quitar todo, cancela el pedido') : !add && !changed() ? 'Todavía no cambias nada' : '';
+    $('cart').innerHTML = `<button type="button" id="send" ${why || sending ? 'disabled' : ''}><span>${why || (add ? `Agregar a ${esc(target.who)} (${c})` : 'Guardar cambios')}</span><span>${c ? sum : ''}</span></button>`; return;
+  }
+  $('cart').innerHTML = `<button type="button" id="send" ${c && !sending ? '' : 'disabled'}><span>${c ? `Mandar a la parrilla (${c})` : 'Agrega algo al pedido'}</span><span>${c ? sum : ''}</span></button>`;
 }
 $('pedir').onclick = async e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.t) { if (type !== b.dataset.t) $('who').value = ''; type = b.dataset.t; drawOrder(); document.querySelector(`[data-t="${type}"]`).focus(); }
   else if (b.dataset.c) { cat = b.dataset.c; drawOrder(); document.querySelector(`[data-c="${cat}"]`).focus(); }
   else if (b.dataset.i) { const i = b.dataset.i, d = +b.dataset.d, l = cart.find(x => x.name === i && !x.note) || cart.findLast(x => x.name === i); put(i, d > 0 ? '' : l.note, d); edit = null; drawOrder(); document.querySelector(`.plus[data-i="${i}"]`).focus(); }
+  else if (b.id === 'leave') leave('parrilla');
+  else if (b.dataset.join) { const k = tickets.find(t => t.id === +b.dataset.join), extra = cart; if (!k) return; cart = []; $('who').value = ''; openEdit(k); extra.forEach(l => put(l.name, l.note, l.qty)); drawOrder(); }
+  else if (b.dataset.l) { const l = cart[+b.dataset.l], d = b.dataset.d; put(l.name, l.note, +d); edit = null; drawOrder(); (document.querySelector(`[data-l="${b.dataset.l}"][data-d="${d}"]`) || $('send')).focus({ preventScroll: true }); }
   else if (b.dataset.e) { const i = +b.dataset.e, l = cart[i]; if (edit?.i === i) edit = null; else { const all = WITHOUT[CATEGORY[l.name]] || [], parts = l.note.split('. '), out = all.filter(x => new RegExp(`(^|, )sin ${x}(,|$)`, 'i').test(parts[0])); edit = { i, out, other: out.length ? parts.slice(1).join('. ') : l.note, qty: l.note ? l.qty : 1 }; } drawOrder(); document.querySelector(`[data-e="${i}"]`).focus(); }
   else if (b.dataset.wo) { const x = b.dataset.wo; edit.out = edit.out.includes(x) ? edit.out.filter(y => y !== x) : [...edit.out, x]; drawOrder(); document.querySelector(`[data-wo="${x}"]`).focus(); }
   else if (b.dataset.h) { edit.qty = Math.max(1, Math.min(cart[edit.i].qty, edit.qty + +b.dataset.h)); drawOrder(); document.querySelector(`[data-h="${b.dataset.h}"]`).focus(); }
   else if (b.dataset.ok) { const l = cart[edit.i], { name, note } = l, q = Math.min(edit.qty, l.qty), n = noteOf(edit); if (n !== note) { put(name, note, -q); put(name, n, q); } edit = null; drawOrder(); $('send').focus({ preventScroll: true }); }
   else if (b.id === 'send') {
     if (edit) { toast('Guarda o cierra el cambio antes de mandar.'); return; }
-    const w = $('who').value.trim(); if (!w) { toast(type === 'Mesa' ? 'Escribe el número de mesa.' : 'Escribe el nombre.'); return $('who').focus(); }
-    const who = type === 'Mesa' ? 'Mesa ' + w.replace(/^mesa\s*/i, '') : w;
+    if (target) return save();
+    const who = tableOf(); if (!who) { toast(type === 'Mesa' ? 'Escribe el número de mesa.' : 'Escribe el nombre.'); return $('who').focus(); }
     ref ||= crypto.randomUUID(); sending = true; drawOrder(); // el mismo folio si hay que reintentar
-    try { await call('POST', 'orders', { who: who.slice(0, 24), source: type, items: cart, mins: +$('mins').value, ref }); cart = []; ref = null; $('who').value = ''; toast(`${who} ya está en la parrilla`); await load(); }
+    try { await call('POST', 'orders', { who, source: type, items: cart, mins: +$('mins').value, ref }); cart = []; ref = null; $('who').value = ''; toast(`${who} ya está en la parrilla`); await load(); }
     catch (err) { fail(err); }
     sending = false; if (me) { drawOrder(); drawTickets(); }
   }
 };
 
-$('pedir').addEventListener('input', e => { if (e.target.id === 'other') edit.other = e.target.value; });
+$('pedir').addEventListener('input', e => { if (e.target.id === 'other') edit.other = e.target.value; if (e.target.id === 'who') drawSame(); });
 
 /* Parrilla */
 function drawTickets() {
@@ -119,29 +163,45 @@ function drawTickets() {
   const t = Date.now() + skew;
   $('when').innerHTML = `<b>${hour(t)}</b><span>${DEMO ? 'Muestra, datos de ejemplo' : esc(me.name)}</span>`;
   const html = tickets.map(k => {
-    const ok = k.status === 'listo', late = t > k.due_at && !ok, isNew = known.size && !known.has(k.id);
-    return `<article class="tk ${ok ? 'ok' : ''} ${isNew ? 'new' : ''}"><h3>${esc(k.who)}</h3><div class="m"><span>N.º ${k.id} · ${esc(k.source)}</span><span class="${late ? 'late' : ''}">${late ? 'Atrasado' : 'Para las ' + hour(k.due_at)}</span></div>
-    <ul>${k.items.map(l => { const d = ok || k.done.includes(l.id); return `<li class="${l.note ? 'chg' : ''}"><button type="button" data-n="${k.id}" data-x="${l.id}" aria-pressed="${d}"><b>${l.qty}</b><span>${esc(l.name)}${l.note ? `<strong>${esc(l.note)}</strong>` : ''}</span>${l.note ? `<i>${d ? '✓ Revisado' : 'Revisar'}</i>` : ''}</button></li>`; }).join('')}</ul>
-    ${ok && paying === k.id ? `<p class="how2">¿Cómo pagó ${money(k.total)}?</p><div class="pay">${Object.entries(PAY).map(([v, t]) => `<button type="button" class="act" data-n="${k.id}" data-pay="${v}">${t}</button>`).join('')}</div><button type="button" class="del" data-n="${k.id}" data-back="1">Regresar</button>` : `<button type="button" class="act" data-n="${k.id}">${ok ? 'Cobrar ' + money(k.total) : 'Marcar listo'}</button><button type="button" class="del" data-n="${k.id}">Cancelar pedido</button>`}</article>`;
+    const ok = k.status === 'listo', late = t > k.due_at && !ok, isNew = known.size && !known.has(k.id + ':' + k.rev), news = new Map((k.news.add || []).map(([name, note, n]) => [lineKey({ name, note }), n])), gone = k.news.gone || [];
+    return `<article class="tk ${ok ? 'ok' : ''} ${isNew ? 'new' : ''}"><h3>${esc(k.who)}</h3><div class="m"><span>N.º ${k.id} · ${k.parent ? 'agregado al ' + k.parent : esc(k.source)}</span><span class="${late ? 'late' : ''}">${late ? 'Atrasado' : 'Para las ' + hour(k.due_at)}</span></div>
+    ${k.paid?.length ? paidBox(k.paid) : ''}${news.size || gone.length ? '<p class="upd">Pedido modificado</p>' : ''}
+    <ul>${k.items.map(l => { const d = ok || k.done.includes(l.id), n = news.get(lineKey(l)); return `<li class="${l.note ? 'chg' : ''} ${n ? 'add' : ''}"><button type="button" data-n="${k.id}" data-x="${l.id}" aria-pressed="${d}"><b>${l.qty}</b><span>${esc(l.name)}${l.note ? `<strong>${esc(l.note)}</strong>` : ''}${n ? `<em>${n === l.qty ? 'Nuevo' : `${n} más`}</em>` : ''}</span>${l.note || n ? `<i>${d ? '✓ Revisado' : 'Revisar'}</i>` : ''}</button></li>`; }).join('')}${gone.map(([name, note, n]) => `<li class="gone"><b>Ya no va:</b> ${n} ${esc(name)}${note ? ` (${esc(note)})` : ''}</li>`).join('')}</ul>
+    ${k.paid?.length ? `<p class="due">Falta por pagar <b>${money(k.total)}</b></p>` : ''}
+    ${ok && paying === k.id ? `<p class="how2">¿Cómo pagó ${money(k.total)}?</p><div class="pay">${Object.entries(PAY).map(([v, t]) => `<button type="button" class="act" data-n="${k.id}" data-pay="${v}">${t}</button>`).join('')}</div><button type="button" class="del" data-n="${k.id}" data-back="1">Regresar</button>` : `<button type="button" class="act" data-n="${k.id}">${ok ? 'Cobrar ' + money(k.total) : 'Marcar listo'}</button><button type="button" class="mod" data-n="${k.id}">Agregar o cambiar</button><button type="button" class="del" data-n="${k.id}">${k.paid?.length ? 'Cancelar lo agregado' : 'Cancelar pedido'}</button>`}</article>`;
   }).join('') || '<p class="empty">No hay pedidos pendientes. Manda uno desde Tomar pedido.</p>';
-  tickets.forEach(k => known.add(k.id)); known.add(0);
+  tickets.forEach(k => known.add(k.id + ':' + k.rev)); known.add(0);
   if ($('tickets').innerHTML !== html) $('tickets').innerHTML = html;
+  drawPaid();
 }
+/* Pagados hoy: para agregarle algo a un ticket ya cobrado */
+function drawPaid() {
+  $('pt').textContent = paid ? 'Ocultar pagados hoy' : 'Ver pagados hoy'; $('pt').setAttribute('aria-expanded', !!paid); $('paid').hidden = !paid;
+  const html = (paid || []).map(a => {
+    const k = tickets.find(t => t.parent === a.id);
+    return `<article class="tk"><h3>${esc(a.who)}</h3><div class="m"><span>N.º ${a.id} · ${esc(a.source)}</span></div>${paidBox(a.parts)}${k ? `<div class="was owe"><p><b>Falta por pagar ${money(k.total)}</b></p><small>${list(k.items)}</small></div>` : `<p class="due">Todo pagado <b>${money(sumOf(a.parts))}</b></p>`}<button type="button" class="act" data-add="${a.id}">Agregar productos</button></article>`;
+  }).join('') || '<p class="empty">Hoy todavía no hay tickets pagados.</p>';
+  if ($('paid').innerHTML !== html) $('paid').innerHTML = html;
+}
+async function showPaid() { try { paid = (await call('GET', 'pagados')).paid; } catch (e) { fail(e); } if (me) drawPaid(); }
+$('pt').onclick = () => { if (paid) { paid = null; drawPaid(); } else showPaid(); };
+$('paid').onclick = e => { const a = paid?.find(x => x.id === +e.target.closest('[data-add]')?.dataset.add); if (a) openAdd(a); };
 async function change(id, body, msg, back) {
   try { await call('PATCH', 'orders/' + id, body); if (msg) toast(msg, back && (() => change(id, { status: back }))); } catch (e) { fail(e); }
-  if (!me) return; await load(); if (me) drawTickets();
+  if (!me) return; await load(); if (!me) return; drawTickets(); if (paid) showPaid();
 }
 $('tickets').onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
   const k = tickets.find(t => t.id === +b.dataset.n); if (!k) return;
-  if (b.dataset.x) { if (k.status === 'listo') return; const x = +b.dataset.x; change(k.id, { done: k.done.includes(x) ? k.done.filter(d => d !== x) : [...k.done, x] }); return; }
-  if (b.classList.contains('act') && k.status !== 'listo' && k.items.some(l => l.note && !k.done.includes(l.id))) return toast('Primero revisa y palomea lo marcado en rojo.');
+  if (b.dataset.x) { if (k.status === 'listo') return; const x = +b.dataset.x; change(k.id, { rev: k.rev, done: k.done.includes(x) ? k.done.filter(d => d !== x) : [...k.done, x] }); return; }
+  if (b.classList.contains('act') && k.status !== 'listo' && k.items.some(l => (l.note || k.news.add?.some(([name, note]) => lineKey({ name, note }) === lineKey(l))) && !k.done.includes(l.id))) return toast('Primero revisa y palomea lo marcado.');
+  if (b.className === 'mod') return openEdit(k);
   if (b.dataset.back) { paying = 0; return drawTickets(); }
   if (k.status === 'listo' && b.className === 'act' && !b.dataset.pay) { paying = k.id; drawTickets(); document.querySelector('[data-pay]')?.focus(); return; }
   b.disabled = true;
-  if (b.className === 'del') change(k.id, { status: 'cancelado' }, `Se canceló ${k.who}`, 'pendiente');
-  else if (k.status === 'listo') change(k.id, { status: 'cobrado', pay: b.dataset.pay }, `${money(k.total)} en ${PAY[b.dataset.pay].toLowerCase()}`, 'regresar');
-  else change(k.id, { status: 'listo' }, `${k.who} está listo`, 'pendiente');
+  if (b.className === 'del') change(k.id, { status: 'cancelado', rev: k.rev }, `Se canceló ${k.who}`, 'pendiente');
+  else if (k.status === 'listo') change(k.id, { status: 'cobrado', rev: k.rev, pay: b.dataset.pay }, `${money(k.total)} en ${PAY[b.dataset.pay].toLowerCase()}`, 'regresar');
+  else change(k.id, { status: 'listo', rev: k.rev }, `${k.who} está listo`, 'pendiente');
 };
 
 /* Dueño */
@@ -353,7 +413,7 @@ function drawSettings({ users: list, costs, goal, demo, backup }) {
 let tick = 0;
 setInterval(async () => {
   if (!me || document.hidden || sending) return;
-  await load(); if (!me) return; drawTickets();
+  await load(); if (!me) return; drawTickets(); drawSame(); if (paid && view === 'parrilla') showPaid();
   if (++tick % 12 === 0 && view === 'dueno' && sub === 'ventas') drawOwner();
 }, 5000);
 if (!DEMO) start().catch(() => {});

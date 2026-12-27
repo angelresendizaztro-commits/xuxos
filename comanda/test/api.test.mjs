@@ -51,6 +51,39 @@ await is(ow('POST', 'promos', { ...promo, price: 39 }), 400); await is(ow('POST'
 await is(eq('POST', 'orders', { ...o, ref: ref() }), 201); st = await is(eq('GET', 'state'), 200); assert.equal(st.tickets[0].total, 122); assert.equal(st.promos.length, 1);
 const pr = (await is(ow('GET', 'promos'), 200)).promos[0]; assert.equal(pr.impact.during.days, 0);
 await is(ow('PATCH', `promos/${pr.id}`, {}), 200); assert.equal((await is(eq('GET', 'state'), 200)).promos.length, 0);
+// Cambiar un pedido que ya está en la parrilla: misma cuenta, precio del servidor y nadie pisa a nadie
+{
+  const get = async i => (await is(eq('GET', 'state'), 200)).tickets.find(t => t.id === i), L = (name, qty, note = '') => ({ name, qty, note });
+  const k = (await is(eq('GET', 'state'), 200)).tickets[0], put = (rev, items, r = ref(), i = k.id) => eq('PUT', `orders/${i}`, { rev, items, ref: r }), sold = (await rep('dia')).sold, r1 = ref();
+  assert.equal(k.items[0].price, 29); // se pidió con promoción: conserva ese precio
+  await is(no('PUT', `orders/${k.id}`, {}), 401); await is(no('GET', 'pagados'), 401);
+  for (const bad of [[], [L('Otro', 1)], [L('Pastor', 0)], [L('Pastor', 1), L('Pastor', 2)]]) await is(put(0, bad), 400);
+  await is(put(0, [L('Pastor', 2), L('Pastor', 2, 'Sin cebolla'), L('Asada', 1)], r1), 200); await is(put(0, [L('Pastor', 2), L('Pastor', 2, 'Sin cebolla'), L('Asada', 1)], r1), 200); // el mismo envío dos veces
+  let t = await get(k.id); assert.equal(t.rev, 1); assert.equal(t.total, 4 * 29 + 42); assert.deepEqual(t.news.add, [['Pastor', 'Sin cebolla', 1], ['Asada', '', 1]]); assert.deepEqual(t.news.gone, [['Refresco', '', 1]]);
+  await is(put(0, [L('Pastor', 9)]), 409); // pantalla vieja
+  await is(eq('PATCH', `orders/${k.id}`, { done: [] }), 409); await is(eq('PATCH', `orders/${k.id}`, { status: 'cancelado' }), 409);
+  const race = await Promise.all([1, 2, 3, 4, 5].map(q => put(1, [L('Pastor', 2), L('Asada', q), L('Limonada', q)]))); assert.deepEqual(race.map(r => r.s).sort(), [200, 409, 409, 409, 409]);
+  t = await get(k.id); assert.equal(t.rev, 2); assert.equal(t.items.length, 3); assert.equal(t.items[1].qty, t.items[2].qty); assert.equal(t.total, t.items.reduce((s, i) => s + i.qty * i.price, 0));
+  await is(eq('PATCH', `orders/${k.id}`, { status: 'listo', rev: 2 }), 409); // falta palomear lo nuevo
+  await is(eq('PATCH', `orders/${k.id}`, { done: t.items.map(i => i.id), rev: 2 }), 200); await is(eq('PATCH', `orders/${k.id}`, { status: 'listo', rev: 2 }), 200);
+  await is(put(2, [L('Pastor', 2), L('Refresco', 1)]), 200); t = await get(k.id); assert.equal(t.status, 'pendiente'); assert.deepEqual(t.done, [t.items.find(i => i.name === 'Pastor').id]); // vuelve a la parrilla solo por lo nuevo
+  await is(eq('PATCH', `orders/${k.id}`, { done: t.items.map(i => i.id), rev: 3 }), 200); await is(eq('PATCH', `orders/${k.id}`, { status: 'listo', rev: 3 }), 200);
+  await is(eq('POST', 'orders', { parent: k.id, items: [L('Asada', 1)], ref: ref() }), 409); // todavía no se paga
+  await is(eq('PATCH', `orders/${k.id}`, { status: 'cobrado', pay: 'efectivo', rev: 1 }), 409); await is(eq('PATCH', `orders/${k.id}`, { status: 'cobrado', pay: 'efectivo', rev: 3 }), 200);
+  await is(put(3, [L('Pastor', 1)]), 409); assert.equal((await rep('dia')).sold, sold + 93);
+  // Agregar a un ticket pagado: lo pagado no cambia y lo nuevo se cobra aparte
+  const r2 = ref(), more = (r, items = [L('Asada', 2, 'Sin cilantro')], parent = k.id) => eq('POST', 'orders', { parent, items, ref: r, who: 'Otro', source: 'Otro' });
+  for (const p of [null, 'x', 1.5]) await is(more(ref(), undefined, p), 400); await is(more(ref(), undefined, 99999), 409);
+  const twice = await Promise.all([more(r2), more(r2), more(ref()), more(ref())]), won = twice.filter(r => r.s === 201); assert.ok(won.length >= 1 && new Set(won.map(r => r.d.id)).size === 1, JSON.stringify(twice));
+  const c = won[0].d.id; t = await get(c); assert.equal(t.parent, k.id); assert.equal(t.who, k.who); assert.equal(t.source, 'Mesa'); assert.equal(t.total, 84); assert.equal(t.paid.length, 1); assert.equal(t.paid[0].total, 93); assert.equal(t.paid[0].items.length, 2);
+  assert.equal((await rep('dia')).sold, sold + 93); await is(eq('PATCH', `orders/${k.id}`, { status: 'regresar' }), 409); await is(more(ref(), undefined, c), 409);
+  await is(put(0, [L('Asada', 2, 'Sin cilantro'), L('Refresco', 1)], ref(), c), 200); t = await get(c); await is(eq('PATCH', `orders/${c}`, { done: t.items.map(i => i.id), rev: 1 }), 200); await is(eq('PATCH', `orders/${c}`, { status: 'listo', rev: 1 }), 200); await is(eq('PATCH', `orders/${c}`, { status: 'cobrado', pay: 'tarjeta', rev: 1 }), 200);
+  const a = (await is(eq('GET', 'pagados'), 200)).paid.find(x => x.id === k.id); assert.deepEqual(a.parts.map(p => [p.total, p.pay]), [[93, 'efectivo'], [119, 'tarjeta']]);
+  const e = await is(ow('GET', 'export?' + X), 200), rw = (await is(ow('GET', 'rows?' + X), 200)).orders, paid = rw.filter(o => o.status === 'cobrado'), sum = (l, f) => l.reduce((s, o) => s + f(o), 0);
+  assert.equal(e.days[0].total, sold + 212); assert.equal(sum(paid, o => o.total), sold + 212); assert.equal(sum(paid, o => sum(o.items, i => i[2] * i[3])), sold + 212); assert.equal(e.days[0].efectivo, 93); assert.equal(e.days[0].tarjeta, 119); assert.equal(e.days[0].orders, 1); assert.equal(sum(e.sources, s => s.orders), 1); assert.equal(rw.find(o => o.id === c).parent, k.id);
+  assert.deepEqual((await is(ow('GET', 'cash'), 200)).sales, { efectivo: 93, tarjeta: 119 });
+  const c2 = (await is(more(ref()), 201)).id; assert.equal((await get(c2)).paid.length, 2); await is(eq('PATCH', `orders/${c2}`, { status: 'cancelado', rev: 0 }), 200); // se puede agregar otra vez, y cancelar solo eso
+}
 // Horario: solo el dueño lo cambia; cualquiera lo lee
 {
   const pub = async () => { const r = await fetch(U + '/api/horario'); assert.equal(r.headers.get('access-control-allow-origin'), '*'); return r.json(); }, h0 = await pub(), T = st.now.day, plus = n => new Date(Date.parse(T + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);

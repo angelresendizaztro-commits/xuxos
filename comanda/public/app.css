@@ -48,7 +48,7 @@ main[data-v=pedir]>:not(#pedir),main[data-v=parrilla]>:not(#parrilla),main[data-
 .tk .chg button{background:#ffe1e4;border:2px solid #c9283c;border-radius:8px;margin:5px 0;padding:8px}.tk .chg span{flex:1}.tk .chg strong{display:block;color:#a3142a;font-weight:800;font-size:18px;text-transform:uppercase}.tk .chg i{font-style:normal;font-size:13px;font-weight:700;color:#a3142a}
 .tk .chg button[aria-pressed=true]{background:#e2f2e4;border-color:#1f7a3a;text-decoration:none;color:var(--pink)}.tk .chg button[aria-pressed=true] i{color:#17602d}
 .rail{height:14px;border-radius:4px;margin:18px 0 0;background:linear-gradient(#d8d8d8,#85817f 55%,#4c4846);position:relative;z-index:1}
-#tickets{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:18px;align-items:start;padding:0 6px}
+#tickets,.tks{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:18px;align-items:start;padding:0 6px}
 .tk{background:var(--paper);color:var(--pink);padding:22px 16px 16px;margin-top:-6px;box-shadow:0 12px 22px #0009;clip-path:polygon(0 0,100% 0,100% calc(100% - 8px),95% 100%,90% calc(100% - 8px),85% 100%,80% calc(100% - 8px),75% 100%,70% calc(100% - 8px),65% 100%,60% calc(100% - 8px),55% 100%,50% calc(100% - 8px),45% 100%,40% calc(100% - 8px),35% 100%,30% calc(100% - 8px),25% 100%,20% calc(100% - 8px),15% 100%,10% calc(100% - 8px),5% 100%,0 calc(100% - 8px));padding-bottom:26px}
 .tk.new{animation:drop .45s cubic-bezier(.2,.9,.3,1.2)}@keyframes drop{from{transform:translateY(-40px);opacity:0}}
 .tk h3{margin:0;font:400 25px/1.1 Mk,cursive;overflow-wrap:anywhere}
@@ -120,3 +120,16 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:800;cursor:p
 .hr{border:0;margin:0;padding:8px 0;min-height:62px;display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:1px solid var(--line);min-width:0}#hf{max-width:560px}#hf .go{margin-top:6px}.hr .on{display:flex;align-items:center;gap:10px;min-height:44px;font-size:16px;font-weight:700;color:var(--ink);cursor:pointer}.hr .on input{width:22px;height:22px;padding:0;accent-color:var(--gold)}.hs{display:flex;align-items:center;gap:6px}.hs input,form .hs input{width:auto;min-width:0;padding:0 6px}.no2{color:var(--soft)}.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 form.box .full{grid-column:1/-1}.seen{background:var(--paper);color:var(--pink);border-left:6px solid var(--gold);border-radius:8px;padding:12px 16px}.seen small,.seen b,.seen span{display:block}.seen small{font-size:13px}.seen span{overflow-wrap:anywhere}
 @media(max-width:480px){.hs input,form .hs input{padding:0 8px}.hs input::-webkit-calendar-picker-indicator{display:none}}
+
+/* Cambiar un pedido y agregar a un ticket pagado */
+.acct{background:var(--up);border-left:6px solid var(--gold);border-radius:12px;padding:14px 16px;margin:14px 0;display:grid;gap:12px;justify-items:start}.acct>p b{display:block;font-size:19px}.acct>p span{color:var(--soft);font-size:15px;overflow-wrap:anywhere}
+.was{border:2px solid #1f7a3a;border-radius:8px;padding:8px 10px;margin:0 0 10px;width:100%}.was p b{color:#17602d}.was p span,.was small{font-size:14px}.was small{display:block;overflow-wrap:anywhere}.was small+p{margin-top:6px;border-top:1px solid #1f7a3a55;padding-top:6px}
+.acct .was p b{color:#8fd6a0}.was.owe{border-color:#c9283c}.was.owe p b{color:#a3142a}
+.due{display:flex;justify-content:space-between;gap:8px;align-items:baseline;margin:0 0 12px;font-weight:700}.due b{font-size:20px;font-weight:800}
+.upd{background:var(--gold);color:#17120a;font-weight:800;font-size:14px;border-radius:6px;padding:3px 10px;margin:0 0 8px}
+.tk .add button{background:#fff0bd;border:2px solid #8a6500;border-radius:8px;margin:5px 0;padding:8px}.tk .add button span{flex:1}.tk .add em{display:block;font-style:normal;font-weight:800;font-size:14px;color:#6b4e00}.tk .add i{font-style:normal;font-size:13px;font-weight:700;color:#6b4e00}
+.tk .add button[aria-pressed=true]{background:#e2f2e4;border-color:#1f7a3a;text-decoration:none;color:var(--pink)}.tk .add button[aria-pressed=true] i{color:#17602d}
+.gone{padding:8px 2px;color:#5b5148;font-size:15px;border-bottom:1px solid #d9cfbd}.gone b{color:#a3142a}
+.mod{width:100%;background:none;border:2px solid #1d1917;margin-top:8px}
+#pt{margin:26px 6px 22px}
+@media(max-width:480px){.ln{flex-wrap:wrap}.ln div{flex:1 1 130px}}

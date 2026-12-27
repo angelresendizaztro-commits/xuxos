@@ -1,4 +1,4 @@
-import { PRICE, PAY, NOTE_MAX, isDay, addDays, daysIn, before, period, previous, priceOn, report, impact } from '../public/core.js';
+import { PRICE, PAY, NOTE_MAX, amend, isDay, addDays, daysIn, before, period, previous, priceOn, report, impact } from '../public/core.js';
 import { setHours, getSchedule, changeWeek, publicHours, wrongWeek, wrongSpecial } from '../public/horario.js';
 import { fillDemo, demoInfo, clearDemo } from './demo.js';
 import { weeklyBackup, lastBackup, LATE } from './respaldo.js';
@@ -63,6 +63,8 @@ async function api(req, db, env, url) {
   if (m === 'POST' && path === 'orders') return newOrder(db, body, me, now);
   let id = path.match(/^orders\/(\d+)$/)?.[1];
   if (m === 'PATCH' && id) return changeOrder(db, +id, body, me, now);
+  if (m === 'PUT' && id) return editOrder(db, +id, body, now);
+  if (m === 'GET' && path === 'pagados') return json({ paid: await paidToday(db, now.day) });
 
   // Solo dueño
   need(me.role === 'dueno', 'Esta parte es solo para el dueño.', 403);
@@ -174,56 +176,106 @@ const parsePromo = p => ({ ...p, dows: [...p.dows].map(Number) });
 const promosOn = async (db, day) => (await db.prepare('SELECT * FROM promos WHERE start <= ?1 AND end >= ?1').bind(day).all()).results.map(parsePromo);
 async function tickets(db) {
   const [o, i] = await db.batch([
-    db.prepare("SELECT id, who, source, due_at, status, done, total FROM orders WHERE status IN ('pendiente', 'listo') ORDER BY due_at"),
-    db.prepare("SELECT id, order_id, name, note, qty FROM items WHERE order_id IN (SELECT id FROM orders WHERE status IN ('pendiente', 'listo')) ORDER BY id")
-  ]);
-  return o.results.map(t => ({ ...t, done: JSON.parse(t.done), items: i.results.filter(x => x.order_id === t.id).map(({ id, name, note, qty }) => ({ id, name, note, qty })) }));
+    db.prepare("SELECT id, who, source, due_at, status, done, total, parent, rev, news FROM orders WHERE status IN ('pendiente', 'listo') ORDER BY due_at"),
+    db.prepare("SELECT id, order_id, name, note, qty, price FROM items WHERE order_id IN (SELECT id FROM orders WHERE status IN ('pendiente', 'listo')) ORDER BY id")
+  ]), paid = await partsOf(db, o.results.filter(t => t.parent).map(t => t.parent));
+  return o.results.map(t => ({ ...t, done: JSON.parse(t.done), news: JSON.parse(t.news), items: i.results.filter(x => x.order_id === t.id).map(({ order_id, ...x }) => x), ...(t.parent ? { paid: paid[t.parent] || [] } : {}) }));
 }
+/* Una cuenta es el primer pedido más lo que se le agregó después de pagar (`parent`). Cada cobro queda guardado aparte y no se toca,
+   para que la caja, las ventas y el Excel de lo ya cobrado no cambien. */
+const parts = (orders, items) => { const by = {}, out = {}; for (const { order_id, ...x } of items) (by[order_id] ??= []).push(x); for (const { parent, ...o } of orders) (out[parent ?? o.id] ??= []).push({ ...o, items: by[o.id] || [] }); return out; };
+async function partsOf(db, ids) {
+  if (!ids.length) return {};
+  const mine = "+status = 'cobrado' AND (id IN (SELECT value FROM json_each(?1)) OR parent IN (SELECT value FROM json_each(?1)))", list = JSON.stringify(ids); // el + evita recorrer todas las ventas
+  const [p, i] = await db.batch([
+    db.prepare(`SELECT id, parent, total, pay FROM orders WHERE ${mine} ORDER BY id`).bind(list),
+    db.prepare(`SELECT order_id, name, note, qty FROM items WHERE order_id IN (SELECT id FROM orders WHERE ${mine}) ORDER BY id`).bind(list)
+  ]);
+  return parts(p.results, i.results);
+}
+async function paidToday(db, day) {
+  const o = (await db.prepare("SELECT id, who, source FROM orders WHERE status = 'cobrado' AND closed_day = ? AND parent IS NULL ORDER BY id DESC LIMIT 80").bind(day).all()).results, by = await partsOf(db, o.map(x => x.id));
+  return o.map(x => ({ ...x, parts: by[x.id] || [] }));
+}
+// Cada renglón: producto, cantidad y nota ("Sin cebolla"). El mismo producto puede ir en dos renglones con notas distintas.
+function goodItems(items, known = []) {
+  need(Array.isArray(items) && items.length && items.length <= 40 && items.every(i => i && typeof i.name === 'string' && (Object.hasOwn(PRICE, i.name) || known.includes(i.name)) && Number.isInteger(i.qty) && i.qty > 0 && i.qty <= 99 && typeof i.note === 'string' && i.note.length <= NOTE_MAX && !/[\x00-\x1f]/.test(i.note)), 'Revisa los productos.');
+  const list = items.map(({ name, qty, note }) => ({ name, qty, note: note.trim() }));
+  need(new Set(list.map(i => i.name + '\n' + i.note)).size === list.length, 'Hay renglones repetidos.'); return list;
+}
+const goodRef = ref => need(typeof ref === 'string' && /^[\w-]{8,40}$/.test(ref), 'Pedido no válido.');
 async function newOrder(db, body, me, now) {
-  const who = text(body.who, 24, 'Falta la mesa o el nombre.');
-  need(['Mesa', 'Para llevar', 'WhatsApp'].includes(body.source), 'Elige el tipo de pedido.');
-  need(typeof body.ref === 'string' && /^[\w-]{8,40}$/.test(body.ref), 'Pedido no válido.');
-  // Cada renglón: producto, cantidad y nota ("Sin cebolla"). El mismo producto puede ir en dos renglones con notas distintas.
-  const items = body.items;
-  need(Array.isArray(items) && items.length && items.length <= 40 && items.every(i => i && typeof i.name === 'string' && Object.hasOwn(PRICE, i.name) && Number.isInteger(i.qty) && i.qty > 0 && i.qty <= 99 && typeof i.note === 'string' && i.note.length <= NOTE_MAX && !/[\x00-\x1f]/.test(i.note)), 'Revisa los productos.');
-  need(new Set(items.map(i => i.name + '\n' + i.note.trim())).size === items.length, 'Hay renglones repetidos.');
+  // Con `parent` se agrega a un ticket pagado hoy: toma su mesa y su tipo, y se cobra aparte.
+  const more = 'parent' in body, who = more || text(body.who, 24, 'Falta la mesa o el nombre.');
+  need(more ? Number.isInteger(body.parent) : ['Mesa', 'Para llevar', 'WhatsApp'].includes(body.source), more ? 'Pedido no válido.' : 'Elige el tipo de pedido.');
+  goodRef(body.ref);
+  const items = goodItems(body.items);
   const mins = Number.isInteger(body.mins) && body.mins >= 0 && body.mins <= 420 ? body.mins : 15;
   // El precio siempre lo pone el servidor.
-  const promos = await promosOn(db, now.day), rows = items.map(i => [i.name, i.qty, priceOn(i.name, promos, now.day), i.note.trim()]);
+  const promos = await promosOn(db, now.day), rows = items.map(i => [i.name, i.qty, priceOn(i.name, promos, now.day), i.note]);
   const total = rows.reduce((s, [, q, p]) => s + q * p, 0);
   // `ref` evita que un pedido se repita si el celular lo manda dos veces.
   const res = await db.batch([
-    db.prepare('INSERT OR IGNORE INTO orders (ref, who, source, created_at, due_at, total, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(body.ref, who, body.source, now.ms, now.ms + mins * 6e4, total, me.id),
-    ...rows.map(([n, q, p, note]) => db.prepare('INSERT OR IGNORE INTO items (order_id, name, note, qty, price) SELECT id, ?, ?, ?, ? FROM orders WHERE ref = ? AND total = ?').bind(n, note, q, p, body.ref, total)),
+    more ? db.prepare(`INSERT OR IGNORE INTO orders (ref, who, source, created_at, due_at, total, created_by, parent) SELECT ?1, who, source, ?2, ?3, ?4, ?5, id FROM orders p
+        WHERE id = ?6 AND parent IS NULL AND status = 'cobrado' AND closed_day = ?7 AND NOT EXISTS (SELECT 1 FROM orders c WHERE c.parent = p.id AND c.status IN ('pendiente', 'listo'))`).bind(body.ref, now.ms, now.ms + mins * 6e4, total, me.id, body.parent, now.day)
+      : db.prepare('INSERT OR IGNORE INTO orders (ref, who, source, created_at, due_at, total, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(body.ref, who, body.source, now.ms, now.ms + mins * 6e4, total, me.id),
+    ...rows.map(([n, q, p, note]) => db.prepare('INSERT OR IGNORE INTO items (order_id, name, note, qty, price) SELECT id, ?, ?, ?, ? FROM orders WHERE ref = ? AND total = ? AND rev = 0').bind(n, note, q, p, body.ref, total)),
     db.prepare('SELECT id FROM orders WHERE ref = ?').bind(body.ref)
   ]);
-  return json({ id: res.at(-1).results[0].id }, 201);
+  const saved = res.at(-1).results[0]; need(saved, 'Solo se puede agregar a un ticket pagado hoy que no tenga nada pendiente.', 409);
+  return json({ id: saved.id }, 201);
+}
+/* Agregar, quitar o cambiar productos de un pedido sin cobrar. `rev` es la versión que vio quien lo cambia. */
+const CHANGED = 'Ese pedido ya cambió en otro dispositivo.';
+async function editOrder(db, id, body, now) {
+  goodRef(body.ref); need(Number.isInteger(body.rev), 'Pedido no válido.');
+  const promos = await promosOn(db, now.day);
+  for (let i = 0; i < 4; i++) { // se repite si la parrilla palomeó algo justo en ese momento
+    const [o, l] = await db.batch([db.prepare('SELECT status, done, rev, news FROM orders WHERE id = ?').bind(id), db.prepare('SELECT id, name, note, qty, price FROM items WHERE order_id = ? ORDER BY id').bind(id)]), t = o.results[0];
+    need(t, 'Pedido no válido.'); const news = JSON.parse(t.news);
+    if (t.rev === body.rev + 1 && news.ref === body.ref) return json({ ok: 1 }); // el celular lo mandó dos veces
+    need(t.rev === body.rev && ['pendiente', 'listo'].includes(t.status), CHANGED, 409);
+    const list = goodItems(body.items, l.results.map(x => x.name)), n = amend({ ...t, done: JSON.parse(t.done), news, items: l.results }, list, name => priceOn(name, promos, now.day));
+    const mine = "EXISTS (SELECT 1 FROM orders WHERE id = ?1 AND rev = ?2 AND json_extract(news, '$.ref') = ?3)", rows = JSON.stringify(n.rows.map(r => [r.name, r.note, r.qty, r.price])), j = x => `json_extract(j.value, '$[${x}]')`;
+    const r = await db.batch([
+      db.prepare('UPDATE orders SET total = ?, status = ?, done = ?, news = ?, rev = rev + 1, due_at = MAX(due_at, ?) WHERE id = ? AND rev = ? AND status = ? AND done = ?').bind(n.total, n.status, JSON.stringify(n.done), JSON.stringify({ ref: body.ref, ...n.news }), n.back ? now.ms + 15 * 6e4 : 0, id, t.rev, t.status, t.done),
+      db.prepare(`DELETE FROM items WHERE order_id = ?1 AND ${mine} AND NOT EXISTS (SELECT 1 FROM json_each(?4) j WHERE ${j(0)} = items.name AND ${j(1)} = items.note)`).bind(id, t.rev + 1, body.ref, rows),
+      db.prepare(`INSERT INTO items (order_id, name, note, qty, price) SELECT ?1, ${[0, 1, 2, 3].map(j)} FROM json_each(?4) j WHERE ${mine} ON CONFLICT (order_id, name, note) DO UPDATE SET qty = excluded.qty`).bind(id, t.rev + 1, body.ref, rows)
+    ]);
+    if (r[0].meta.changes) return json({ ok: 1, back: n.back });
+  }
+  throw new Fail(409, CHANGED);
 }
 const MOVES = { listo: ['pendiente'], pendiente: ['listo', 'cancelado'], cobrado: ['listo'], cancelado: ['pendiente', 'listo'], regresar: ['cobrado'] };
 async function changeOrder(db, id, body, me, now) {
+  const rev = body.rev ?? 0; need(Number.isInteger(rev), 'Pedido no válido.');
   if (Array.isArray(body.done)) {
     need(body.done.length <= 40 && body.done.every(Number.isInteger), 'Pedido no válido.');
-    await db.prepare("UPDATE orders SET done = ? WHERE id = ? AND status = 'pendiente'").bind(JSON.stringify(body.done), id).run(); return json({ ok: 1 });
+    const r = await db.prepare("UPDATE orders SET done = ? WHERE id = ? AND status = 'pendiente' AND rev = ?").bind(JSON.stringify(body.done), id, rev).run(); need(r.meta.changes, CHANGED, 409); return json({ ok: 1 });
   }
   const from = Object.hasOwn(MOVES, body.status) && MOVES[body.status]; need(from, 'Cambio no válido.');
   const to = body.status === 'regresar' ? 'listo' : body.status;
   if (to === 'listo' && body.status === 'listo') {
-    // Lo que lleva un cambio se palomea antes de poder marcar el pedido listo.
-    const [o, i] = await db.batch([db.prepare('SELECT done FROM orders WHERE id = ?').bind(id), db.prepare("SELECT id FROM items WHERE order_id = ? AND note <> ''").bind(id)]);
-    const done = JSON.parse(o.results[0]?.done || '[]');
-    need(i.results.every(x => done.includes(x.id)), 'Primero revisa y palomea lo marcado en rojo.', 409);
+    // Lo que lleva un cambio, y lo que se agregó después, se palomea antes de poder marcar el pedido listo.
+    const [o, i] = await db.batch([db.prepare('SELECT done, news FROM orders WHERE id = ?').bind(id), db.prepare('SELECT id, name, note FROM items WHERE order_id = ?').bind(id)]);
+    const done = JSON.parse(o.results[0]?.done || '[]'), add = JSON.parse(o.results[0]?.news || '{}').add || [];
+    need(i.results.every(x => done.includes(x.id) || !x.note && !add.some(([n, note]) => n === x.name && note === x.note)), 'Primero revisa y palomea lo marcado.', 409);
   }
   const marks = from.map(() => '?').join(','), paid = to === 'cobrado'; need(!paid || Object.hasOwn(PAY, body.pay), 'Elige cómo pagó.');
   const closed = paid || to === 'cancelado';
-  // Un cobro o una cancelación solo se deshace el mismo día.
-  const r = await db.prepare(`UPDATE orders SET status = ?, closed_day = ?, closed_hour = ?, closed_by = ?, pay = ? WHERE id = ? AND status IN (${marks}) AND (closed_day IS NULL OR closed_day = ?)`)
-    .bind(to, closed ? now.day : null, closed ? Math.floor(now.hour) : null, closed ? me.id : null, paid ? body.pay : null, id, ...from, now.day).run();
-  need(r.meta.changes, 'Ese pedido ya cambió en otro dispositivo.', 409);
+  if (body.status === 'regresar') need(!await db.prepare("SELECT 1 FROM orders WHERE parent = ? AND status <> 'cancelado'").bind(id).first(), 'A ese ticket ya se le agregaron productos. Ya no se puede deshacer su cobro.', 409);
+  // Un cobro o una cancelación solo se deshace el mismo día. Para avanzar, hay que haber visto la última versión del pedido.
+  const seen = ['listo', 'cobrado', 'cancelado'].includes(body.status);
+  const r = await db.prepare(`UPDATE orders SET status = ?, closed_day = ?, closed_hour = ?, closed_by = ?, pay = ?${to === 'listo' ? ", news = json_object('ref', json_extract(news, '$.ref'))" : ''} WHERE id = ? AND status IN (${marks}) AND (closed_day IS NULL OR closed_day = ?)${seen ? ' AND rev = ?' : ''}`)
+    .bind(to, closed ? now.day : null, closed ? Math.floor(now.hour) : null, closed ? me.id : null, paid ? body.pay : null, id, ...from, now.day, ...(seen ? [rev] : [])).run();
+  need(r.meta.changes, CHANGED, 409);
   return json({ ok: 1 });
 }
 
+// Un ticket con agregados cuenta como un solo pedido del día.
+const COUNT = "COUNT(DISTINCT closed_day || '-' || COALESCE(parent, id))";
 const SALES = "FROM orders o WHERE o.status = 'cobrado' AND o.closed_day BETWEEN ?1 AND ?2";
-const dayRows = (db, a, b) => db.prepare(`SELECT closed_day day, SUM(total) total, COUNT(*) orders ${SALES} GROUP BY closed_day`).bind(a, b);
+const dayRows = (db, a, b) => db.prepare(`SELECT closed_day day, SUM(total) total, ${COUNT} orders ${SALES} GROUP BY closed_day`).bind(a, b);
 const itemRows = (db, a, b) => db.prepare(`SELECT o.closed_day day, i.name, SUM(i.qty) qty, SUM(i.qty * i.price) amount FROM orders o JOIN items i ON i.order_id = o.id WHERE o.status = 'cobrado' AND o.closed_day BETWEEN ?1 AND ?2 GROUP BY o.closed_day, i.name`).bind(a, b);
 const getCosts = async db => Object.fromEntries((await db.prepare('SELECT product, cost FROM costs').all()).results.map(r => [r.product, r.cost]));
 const getGoal = async db => +((await db.prepare("SELECT value FROM settings WHERE key = 'goal'").first())?.value || 10000);
@@ -259,13 +311,13 @@ function cutRange(url, now) {
 async function getExport(db, url, now, me) {
   const [a, b] = cutRange(url, now), [pa, pb] = before(a, b);
   const [days, items, hours, sources, gone, cash, was, promos] = await db.batch([
-    db.prepare(`SELECT closed_day day, COUNT(*) orders, SUM(total) total, SUM(CASE WHEN pay = 'efectivo' THEN total ELSE 0 END) efectivo, SUM(CASE WHEN pay = 'tarjeta' THEN total ELSE 0 END) tarjeta, SUM(CASE WHEN pay = 'transferencia' THEN total ELSE 0 END) transferencia ${SALES} GROUP BY closed_day ORDER BY closed_day`).bind(a, b),
+    db.prepare(`SELECT closed_day day, ${COUNT} orders, SUM(total) total, SUM(CASE WHEN pay = 'efectivo' THEN total ELSE 0 END) efectivo, SUM(CASE WHEN pay = 'tarjeta' THEN total ELSE 0 END) tarjeta, SUM(CASE WHEN pay = 'transferencia' THEN total ELSE 0 END) transferencia ${SALES} GROUP BY closed_day ORDER BY closed_day`).bind(a, b),
     itemRows(db, a, b),
     db.prepare(`SELECT closed_day day, closed_hour hour, SUM(total) total ${SALES} GROUP BY closed_day, closed_hour`).bind(a, b),
-    db.prepare(`SELECT source, COUNT(*) orders, SUM(total) total ${SALES} GROUP BY source ORDER BY total DESC`).bind(a, b),
+    db.prepare(`SELECT source, ${COUNT} orders, SUM(total) total ${SALES} GROUP BY source ORDER BY total DESC`).bind(a, b),
     db.prepare("SELECT COUNT(*) n, COALESCE(SUM(total), 0) total FROM orders WHERE status = 'cancelado' AND closed_day BETWEEN ? AND ?").bind(a, b),
     db.prepare("SELECT c.day, c.opening, c.spent, c.counted, c.note, COALESCE((SELECT SUM(total) FROM orders WHERE status = 'cobrado' AND closed_day = c.day AND pay = 'efectivo'), 0) sales FROM cash c WHERE c.day BETWEEN ? AND ? ORDER BY c.day").bind(a, b),
-    db.prepare(`SELECT COUNT(*) orders, COALESCE(SUM(total), 0) total, (SELECT MIN(closed_day) FROM orders WHERE status = 'cobrado') since ${SALES}`).bind(pa, pb),
+    db.prepare(`SELECT ${COUNT} orders, COALESCE(SUM(total), 0) total, (SELECT MIN(closed_day) FROM orders WHERE status = 'cobrado') since ${SALES}`).bind(pa, pb),
     db.prepare('SELECT * FROM promos WHERE start <= ?2 AND end >= ?1 ORDER BY start').bind(a, b)
   ]);
   const costs = await getCosts(db), list = promos.results.map(parsePromo), w = was.results[0];
@@ -279,7 +331,7 @@ async function getExport(db, url, now, me) {
 const PAGE = 500;
 async function getRows(db, url, now) {
   const [a, b] = cutRange(url, now), after = Number(url.searchParams.get('after') || 0); need(Number.isInteger(after) && after >= 0, 'Solicitud no válida.');
-  const o = (await db.prepare("SELECT o.id, o.who, o.source, o.status, o.total, o.pay, o.closed_day day, o.created_at at, COALESCE(u.name, 'Ejemplo') by FROM orders o LEFT JOIN users u ON u.id = o.closed_by WHERE o.id > ?3 AND o.status IN ('cobrado', 'cancelado') AND o.closed_day BETWEEN ?1 AND ?2 ORDER BY o.id LIMIT ?4").bind(a, b, after, PAGE).all()).results;
+  const o = (await db.prepare("SELECT o.id, o.parent, o.who, o.source, o.status, o.total, o.pay, o.closed_day day, o.created_at at, COALESCE(u.name, 'Ejemplo') by FROM orders o LEFT JOIN users u ON u.id = o.closed_by WHERE o.id > ?3 AND o.status IN ('cobrado', 'cancelado') AND o.closed_day BETWEEN ?1 AND ?2 ORDER BY o.id LIMIT ?4").bind(a, b, after, PAGE).all()).results;
   if (!o.length) return json({ orders: [], next: 0 });
   const i = (await db.prepare("SELECT i.order_id, i.name, i.note, i.qty, i.price FROM items i JOIN orders o ON o.id = i.order_id WHERE o.id BETWEEN ? AND ? AND o.status IN ('cobrado', 'cancelado') AND o.closed_day BETWEEN ? AND ? ORDER BY i.id").bind(o[0].id, o.at(-1).id, a, b).all()).results;
   const by = {}; for (const x of i) (by[x.order_id] ??= []).push([x.name, x.note, x.qty, x.price]);

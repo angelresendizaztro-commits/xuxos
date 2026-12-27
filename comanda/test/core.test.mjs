@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setHours, getSchedule, changeWeek, isOpen, publicHours } from '../public/horario.js';
-import { period, previous, report, impact, priceOn, move } from '../public/core.js';
+import { period, previous, report, impact, priceOn, move, amend } from '../public/core.js';
 const base = { goal: 6000, items: [], hours: [] };
 test('la semana va de lunes a domingo, también en domingo y cambio de año', () => {
   assert.deepEqual(period('semana', '2026-12-20'), ['2026-12-14', '2026-12-20']); assert.deepEqual(period('semana', '2027-01-01'), ['2026-12-28', '2027-01-03']);
@@ -38,4 +38,15 @@ test('un horario nuevo no cambia las metas de semanas pasadas', () => {
   setHours(changeWeek({ ...w, 1: ['14:00', '20:00'] }, '2026-12-18')); assert.equal(at('2026-12-08').target, t0); assert.equal(isOpen('2026-12-07'), false); assert.equal(isOpen('2026-12-21'), true); assert.equal(at('2026-12-22').target, t0); assert.equal(at('2026-12-22').bars.length, 7);
   setHours(changeWeek({ ...w, 0: null }, '2026-12-18')); assert.equal(getSchedule().past.length, 1); assert.equal(isOpen('2026-12-20'), false);
   setHours({});
+});
+test('cambiar un pedido conserva precios y marca lo nuevo y lo que ya no va', () => {
+  const L = (name, qty, note = '') => ({ name, note, qty }), price = () => 99;
+  const t = { status: 'pendiente', done: [1], news: {}, items: [{ id: 1, ...L('Pastor', 2), price: 29 }, { id: 2, ...L('Refresco', 1), price: 35 }] };
+  const a = amend(t, [L('Pastor', 3), L('Pastor', 1, 'Sin cebolla'), L('Asada', 1)], price);
+  assert.equal(a.total, 4 * 29 + 99); assert.deepEqual(a.done, []); assert.deepEqual(a.news, { add: [['Pastor', '', 1], ['Pastor', 'Sin cebolla', 1], ['Asada', '', 1]], gone: [['Refresco', '', 1]] });
+  // Quitar algo que apenas se había agregado no deja aviso; quitar algo ya hecho sí
+  const u = { ...t, done: a.done, news: a.news, items: a.rows.map((r, i) => ({ id: i + 1, ...r })) }, b = amend(u, [L('Pastor', 2), L('Refresco', 1)], price);
+  assert.deepEqual(b.news, { add: [['Refresco', '', 1]], gone: [] });
+  const ready = { ...t, status: 'listo', done: [] }, less = amend(ready, [L('Pastor', 1)], price), more = amend(ready, [L('Pastor', 2), L('Refresco', 2)], price);
+  assert.equal(less.status, 'listo'); assert.deepEqual(less.news, { add: [], gone: [] }); assert.equal(more.status, 'pendiente'); assert.ok(more.back); assert.deepEqual(more.done, [1]);
 });

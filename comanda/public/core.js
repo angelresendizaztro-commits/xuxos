@@ -101,3 +101,21 @@ export function impact(p, { days, items, costs = {} }, today) {
   const full = l => { const x = side(l); return { ...x, profit: gain(x, costs[p.product]) }; };
   return { before: full(off), during: full(on) };
 }
+
+/* Cambia un pedido que ya está en la parrilla. t: el pedido guardado; list: cómo debe quedar [{ name, note, qty }].
+   Lo que ya estaba conserva su precio. `add` y `gone` le dicen a la parrilla qué es nuevo y qué ya no va: [producto, nota, piezas]. */
+export const lineKey = l => l.name + '\n' + l.note;
+export function amend(t, list, price) {
+  const key = lineKey, was = new Map(t.items.map(i => [key(i), i])), will = new Map(list.map(i => [key(i), i])), ready = t.status === 'listo';
+  const marks = l => new Map((ready ? [] : l || []).map(([name, note, n]) => [key({ name, note }), n])), add = marks(t.news.add), gone = marks(t.news.gone);
+  const done = new Set(ready ? t.items.map(i => i.id) : t.done), rows = list.map(({ name, note, qty }) => ({ name, note, qty, price: (was.get(key({ name, note })) || t.items.find(i => i.name === name))?.price ?? price(name) }));
+  let more = false;
+  for (const k of new Set([...was.keys(), ...will.keys()])) {
+    const old = was.get(k), d = (will.get(k)?.qty || 0) - (old?.qty || 0);
+    if (d > 0) { more = true; if (done.delete(old?.id)) add.delete(k); add.set(k, (add.get(k) || 0) + d); gone.set(k, Math.max(0, (gone.get(k) || 0) - d)); }
+    if (d < 0) { const own = done.has(old.id) ? 0 : Math.min(add.get(k) || 0, -d); add.set(k, (add.get(k) || 0) - own); gone.set(k, (gone.get(k) || 0) - d - own); }
+    if (old && !will.has(k)) { done.delete(old.id); add.delete(k); }
+  }
+  const status = more ? 'pendiente' : t.status, out = m => status === 'listo' ? [] : [...m].filter(([, n]) => n > 0).map(([k, n]) => [...k.split('\n'), n]);
+  return { rows, status, back: ready && more, total: rows.reduce((s, r) => s + r.qty * r.price, 0), done: [...done], news: { add: out(add), gone: out(gone) } };
+}
