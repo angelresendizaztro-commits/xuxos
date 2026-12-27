@@ -56,7 +56,7 @@ export async function fillDemo(db, now) {
       db.prepare(`DELETE FROM items WHERE order_id IN (SELECT id FROM orders WHERE ref LIKE 'demo-%-abierto-%' AND status IN ('pendiente', 'listo') AND created_at < ?1) AND ${same}`).bind(at(now.day, 0), was),
       db.prepare(`DELETE FROM orders WHERE ref LIKE 'demo-%-abierto-%' AND status IN ('pendiente', 'listo') AND created_at < ?1 AND ${same}`).bind(at(now.day, 0), was)
     ] : []),
-    run(`INSERT OR IGNORE INTO orders (ref, who, source, created_at, due_at, status, total, created_by, closed_day, closed_hour, closed_by, pay) SELECT ${[0, 1, 2, 3, 4, 5, 6].map(j)}, 0, ${j(7)}, ${j(8)}, 0, ${j(9)} FROM json_each(?1) j WHERE ${same}`, orders),
+    run(`INSERT OR IGNORE INTO orders (ref, who, source, created_at, due_at, status, total, created_by, closed_day, closed_hour, closed_by, pay) SELECT ${[0, 1, 2, 3, 4, 5, 6].map(j)}, 0, ${j(7)}, ${j(8)}, 0, ${j(9)} FROM json_each(?1) j WHERE ${same} AND NOT (${j(5)} = 'pendiente' AND ${j(2)} = 'Mesa' AND EXISTS (SELECT 1 FROM orders o WHERE o.status IN ('pendiente', 'listo') AND o.source = 'Mesa' AND o.who = ${j(1)}))`, orders),
     run(`INSERT OR IGNORE INTO items (order_id, name, note, qty, price) SELECT o.id, ${[1, 2, 3, 4].map(j)} FROM json_each(?1) j CROSS JOIN orders o ON o.ref = ${j(0)} WHERE ${same}`, items),
     run(`INSERT OR IGNORE INTO cash (day, opening, spent, counted, closed_at, closed_by) SELECT ${j(0)}, 500, 120, 380 + ${j(1)} + COALESCE((SELECT SUM(total) FROM orders WHERE status = 'cobrado' AND closed_day = ${j(0)} AND pay = 'efectivo'), 0), ${j(2)}, 0 FROM json_each(?1) j WHERE ${same}`, cuts),
     ...(first ? [

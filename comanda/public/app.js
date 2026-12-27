@@ -90,7 +90,8 @@ const list = items => fold(items).map(i => `${i.qty} ${esc(i.name)}${i.note ? ` 
 const sumOf = parts => parts.reduce((s, p) => s + p.total, 0);
 const paidBox = parts => `<div class="was">${parts.map(p => `<p><b>Ya pagado ${money(p.total)}</b> <span>${PAY[p.pay] || ''}</span></p><small>${list(p.items)}</small>`).join('')}</div>`;
 const tableOf = () => type === 'Mesa' ? table || '' : $('who').value.trim().slice(0, 24);
-const openOf = w => w && tickets.findLast(t => t.source === 'Mesa' ? t.who === w : t.who.toLowerCase() === w.toLowerCase());
+// La más nueva, igual que el servidor
+const openOf = w => w && tickets.filter(t => t.source === 'Mesa' ? t.who === w : t.who.toLowerCase() === w.toLowerCase()).sort((a, b) => b.id - a.id)[0];
 const changed = () => { const m = new Map(target.was.map(l => [lineKey(l), l.qty])); return cart.length !== m.size || cart.some(l => m.get(lineKey(l)) !== l.qty); };
 function open(t) { // guarda aparte lo que estaba sin mandar
   stash ||= { cart, type, table, who: $('who').value }; target = t; cart = (t.was || []).map(l => ({ ...l })); edit = ref = null; view = 'pedir'; drawAll(); scrollTo(0, 0); $('h1p').focus({ preventScroll: true });
